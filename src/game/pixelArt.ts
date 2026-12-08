@@ -1,4 +1,5 @@
-import type { CharacterId, Direction, EnemyKind, TileType } from './types';
+import type { CharacterId, Direction, EnemyKind, MapId, TileType } from './types';
+import { BIOME_PALETTES, PIXEL_BIBLE } from './visualBible';
 
 function createOffscreenCanvas(w: number, h: number): HTMLCanvasElement {
   const c = document.createElement('canvas');
@@ -240,7 +241,7 @@ const PORTRAIT_CACHE = new Map<string, string>();
 const TILE_CACHE = new Map<string, HTMLCanvasElement>();
 
 /* -------------------------------------------------------------------------- */
-/* 1. HIGH-DEFINITION 96x96 SHADED PIXEL-ART PORTRAITS                        */
+/* 1. COHESIVE 48x48 -> 96x96 INTEGER-SCALED PIXEL-ART PORTRAITS              */
 /* -------------------------------------------------------------------------- */
 export function getPortraitDataUrl(
   id: CharacterId | 'robin' | 'eddie' | 'joyce' | 'hopper' | 'vecna' | 'owens' | 'narrator'
@@ -249,322 +250,208 @@ export function getPortraitDataUrl(
 
   const p = id === 'narrator' ? CHARACTER_PALETTES.eleven : CHARACTER_PALETTES[id];
   const isVecna = id === 'vecna';
-  const canvas = createOffscreenCanvas(96, 96);
-  const ctx = canvas.getContext('2d')!;
-  ctx.imageSmoothingEnabled = true;
+  const low = createOffscreenCanvas(
+    PIXEL_BIBLE.portraitLogicalSize,
+    PIXEL_BIBLE.portraitLogicalSize
+  );
+  const ctx = low.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
 
-  // Dramatic 1986 nocturnal studio backdrop with moonlight + crimson rim bounce
-  const bg = ctx.createRadialGradient(48, 38, 6, 48, 52, 62);
-  if (isVecna) {
-    bg.addColorStop(0, '#590c22');
-    bg.addColorStop(0.55, '#240712');
-    bg.addColorStop(1, '#08050a');
-  } else {
-    bg.addColorStop(0, '#26324d');
-    bg.addColorStop(0.58, '#131626');
-    bg.addColorStop(1, '#08080f');
-  }
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, 96, 96);
+  const px = (x: number, y: number, w: number, h: number, col: string) => {
+    ctx.fillStyle = col;
+    ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+  };
 
-  // Subtle atmospheric backlight halo
-  const rim = ctx.createRadialGradient(78, 22, 2, 78, 22, 54);
-  rim.addColorStop(0, p.accent + '55');
-  rim.addColorStop(1, p.accent + '00');
-  ctx.fillStyle = rim;
-  ctx.fillRect(0, 0, 96, 96);
+  // Banded 1986 pixel-art studio backdrop (cool slate-indigo vs Upside Down crimson)
+  px(0, 0, 48, 48, isVecna ? '#12050b' : '#0b0e1c');
+  px(0, 0, 48, 34, isVecna ? '#240814' : '#141a30');
+  px(4, 4, 40, 26, isVecna ? '#3d0c1f' : '#1e2745');
+  px(10, 6, 28, 18, isVecna ? '#59112b' : '#28365c');
 
-  // Subtle floating dust / Upside Down spores in portrait frame
-  ctx.fillStyle = isVecna ? 'rgba(253, 164, 175, 0.35)' : 'rgba(226, 232, 240, 0.2)';
-  for (let i = 0; i < 10; i++) {
-    const sx = Math.round(hash2d(i, 3, id.length) * 88) + 4;
-    const sy = Math.round(hash2d(i, 9, id.length) * 84) + 4;
-    ctx.fillRect(sx, sy, 2, 2);
+  // Subtle Bayer checkerboard pixel dither + right-side accent backlight
+  for (let y = 0; y < 48; y += 2) {
+    for (let x = 0; x < 48; x += 2) {
+      if ((x + y) % 4 === 0 && x > 28 && y < 32) {
+        px(x, y, 1, 1, p.accent + '66');
+      } else if ((x * 3 + y * 5) % 19 === 0 && y < 36) {
+        px(x, y, 1, 1, isVecna ? 'rgba(253,164,175,0.45)' : 'rgba(186,230,253,0.28)');
+      }
+    }
   }
 
-  // Shoulders & layered 1980s jacket/collar
-  ctx.save();
-  ctx.beginPath();
-  ctx.moveTo(10, 96);
-  ctx.quadraticCurveTo(14, 70, 34, 66);
-  ctx.lineTo(62, 66);
-  ctx.quadraticCurveTo(82, 70, 86, 96);
-  ctx.closePath();
-  const coatGrad = ctx.createLinearGradient(16, 66, 80, 96);
-  coatGrad.addColorStop(0, p.jacketHi);
-  coatGrad.addColorStop(0.55, p.jacket);
-  coatGrad.addColorStop(1, p.jacketSh);
-  ctx.fillStyle = coatGrad;
-  ctx.fill();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = '#09070d';
-  ctx.stroke();
+  // Shoulders & 1980s jacket silhouette with dark ink outline
+  px(5, 34, 38, 14, PIXEL_BIBLE.inkOutline);
+  px(8, 32, 32, 16, PIXEL_BIBLE.inkOutline);
+  px(7, 35, 34, 13, p.jacket);
+  px(9, 33, 30, 15, p.jacket);
+  // Shoulder top moonlight highlight & deep right shadow
+  px(9, 33, 14, 3, p.jacketHi);
+  px(7, 36, 4, 12, p.jacketHi);
+  px(33, 35, 8, 13, p.jacketSh);
+  // Accent rim pixel bounce on right shoulder
+  px(39, 36, 2, 11, p.accent);
 
-  // Inner shirt / V-neck & jacket lapels
-  ctx.fillStyle = p.shirt;
-  ctx.beginPath();
-  ctx.moveTo(39, 66);
-  ctx.lineTo(57, 66);
-  ctx.lineTo(52, 96);
-  ctx.lineTo(44, 96);
-  ctx.closePath();
-  ctx.fill();
+  // Inner shirt + jacket collar lapels
+  px(19, 33, 10, 15, p.shirt);
+  px(20, 34, 8, 14, p.shirt);
+  px(16, 33, 3, 7, p.jacketSh);
+  px(18, 38, 3, 6, p.jacketSh);
+  px(29, 33, 3, 7, p.jacketSh);
+  px(27, 38, 3, 6, p.jacketSh);
 
-  // Jacket collar folds
-  ctx.fillStyle = p.jacketSh;
-  ctx.beginPath();
-  ctx.moveTo(32, 66);
-  ctx.lineTo(42, 82);
-  ctx.lineTo(34, 86);
-  ctx.closePath();
-  ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(64, 66);
-  ctx.lineTo(54, 82);
-  ctx.lineTo(62, 86);
-  ctx.closePath();
-  ctx.fill();
+  // Neck + cast jaw shadow
+  px(19, 28, 10, 7, PIXEL_BIBLE.inkOutline);
+  px(20, 28, 8, 6, p.skin);
+  px(20, 28, 8, 3, p.skinSh);
 
-  // Neck + cast chin shadow
-  ctx.fillStyle = p.skin;
-  ctx.fillRect(40, 56, 16, 14);
-  ctx.fillStyle = p.skinSh;
-  ctx.beginPath();
-  ctx.ellipse(48, 60, 10, 5, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Back hair volume (for longer-haired characters)
+  // Back hair mass for longer-haired characters
   if (id === 'eleven' || id === 'max' || id === 'nancy' || id === 'eddie' || id === 'joyce' || id === 'robin') {
-    ctx.fillStyle = p.hairSh;
-    ctx.beginPath();
-    ctx.ellipse(48, 42, 26, 28, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = p.hair;
-    ctx.beginPath();
-    ctx.ellipse(48, 39, 24, 24, 0, 0, Math.PI * 2);
-    ctx.fill();
+    px(11, 13, 26, 21, PIXEL_BIBLE.inkOutline);
+    px(12, 14, 24, 19, p.hairSh);
+    px(13, 14, 22, 15, p.hair);
+    if (id === 'eddie' || id === 'nancy' || id === 'max') {
+      px(10, 18, 4, 14, PIXEL_BIBLE.inkOutline);
+      px(34, 18, 4, 14, PIXEL_BIBLE.inkOutline);
+      px(11, 19, 3, 12, p.hair);
+      px(34, 19, 3, 12, p.hairSh);
+    }
   }
 
   // Ears
-  ctx.fillStyle = p.skinSh;
-  ctx.beginPath();
-  ctx.ellipse(27, 44, 4.2, 6.2, 0, 0, Math.PI * 2);
-  ctx.ellipse(69, 44, 4.2, 6.2, 0, 0, Math.PI * 2);
-  ctx.fill();
+  px(13, 20, 2, 5, PIXEL_BIBLE.inkOutline);
+  px(33, 20, 2, 5, PIXEL_BIBLE.inkOutline);
+  px(14, 21, 1, 3, p.skin);
+  px(33, 21, 1, 3, p.skinSh);
 
-  // Sculpted head & jaw with 3-tone shading
-  const faceGrad = ctx.createRadialGradient(42, 36, 4, 48, 44, 25);
-  faceGrad.addColorStop(0, p.skinHi);
-  faceGrad.addColorStop(0.6, p.skin);
-  faceGrad.addColorStop(1, p.skinSh);
-  ctx.fillStyle = faceGrad;
-  ctx.beginPath();
-  ctx.moveTo(29, 34);
-  ctx.quadraticCurveTo(28, 56, 48, 63);
-  ctx.quadraticCurveTo(68, 56, 67, 34);
-  ctx.quadraticCurveTo(66, 18, 48, 18);
-  ctx.quadraticCurveTo(30, 18, 29, 34);
-  ctx.closePath();
-  ctx.fill();
-  ctx.lineWidth = 1.8;
-  ctx.strokeStyle = '#0c0810';
-  ctx.stroke();
+  // Sculpted pixel-art head & jaw with 3-step shading
+  px(14, 10, 20, 19, PIXEL_BIBLE.inkOutline);
+  px(16, 29, 16, 2, PIXEL_BIBLE.inkOutline);
+  px(19, 31, 10, 1, PIXEL_BIBLE.inkOutline);
 
-  // Subtle cheekbone & crimson rim light on right cheek
-  ctx.strokeStyle = p.accent + '66';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(48, 42, 18.5, -0.5, 0.75);
-  ctx.stroke();
+  px(15, 11, 18, 17, p.skin);
+  px(17, 28, 14, 2, p.skin);
+  px(20, 30, 8, 1, p.skinSh);
+  // Left moonlight cheek/forehead highlight + right shadow + crimson/accent rim
+  px(16, 13, 9, 6, p.skinHi);
+  px(16, 20, 5, 5, p.skinHi);
+  px(29, 13, 4, 15, p.skinSh);
+  px(17, 27, 14, 2, p.skinSh);
+  px(32, 16, 1, 10, p.accent);
 
   if (isVecna) {
-    // Organic scarred veins across face & skull
-    ctx.strokeStyle = '#7f1d2e';
-    ctx.lineWidth = 2.2;
-    for (let i = -2; i <= 2; i++) {
-      ctx.beginPath();
-      ctx.moveTo(48 + i * 7, 19);
-      ctx.quadraticCurveTo(48 + i * 9, 40, 48 + i * 6, 61);
-      ctx.stroke();
-    }
-    // Glowing pale blue eyes with dark sockets
-    ctx.fillStyle = '#1a0912';
-    ctx.beginPath();
-    ctx.ellipse(39, 40, 5.5, 3.6, 0, 0, Math.PI * 2);
-    ctx.ellipse(57, 40, 5.5, 3.6, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#e0f2fe';
-    ctx.beginPath();
-    ctx.arc(39, 40, 2.5, 0, Math.PI * 2);
-    ctx.arc(57, 40, 2.5, 0, Math.PI * 2);
-    ctx.fill();
-    // Grim scarred mouth slit
-    ctx.strokeStyle = '#1c0711';
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.moveTo(39, 53);
-    ctx.quadraticCurveTo(48, 51, 57, 53);
-    ctx.stroke();
+    // Organic scarred veins across Vecna's face
+    px(18, 11, 1, 17, '#7f1d2e');
+    px(23, 11, 2, 18, '#7f1d2e');
+    px(29, 12, 1, 16, '#7f1d2e');
+    px(16, 16, 16, 1, '#581224');
+    // Sunken dark sockets + icy glowing blue pupils
+    px(17, 19, 5, 3, '#170710');
+    px(26, 19, 5, 3, '#170710');
+    px(19, 20, 2, 1, '#e0f2fe');
+    px(27, 20, 2, 1, '#e0f2fe');
+    // Scarred grim mouth
+    px(20, 26, 8, 2, '#1a0710');
+    px(21, 26, 6, 1, '#9f1239');
   } else {
-    // Expressive eyes (sclera + iris + pupil + specular catchlight)
-    const drawEye = (ex: number) => {
-      ctx.fillStyle = '#f8fafc';
-      ctx.beginPath();
-      ctx.ellipse(ex, 41, 4.4, 2.9, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = p.eye;
-      ctx.beginPath();
-      ctx.arc(ex, 41, 2.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(ex - 1.4, 39.4, 1.3, 1.3);
-      // Upper lash line & brow
-      ctx.strokeStyle = '#140e0d';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(ex - 4.5, 39.4);
-      ctx.quadraticCurveTo(ex, 37.6, ex + 4.5, 39.4);
-      ctx.stroke();
-      ctx.strokeStyle = p.hairSh;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(ex - 5, 35.6);
-      ctx.quadraticCurveTo(ex, 34, ex + 5, 35.8);
-      ctx.stroke();
+    // Expressive pixel eyes (brow + sclera + iris + specular catchlight)
+    const drawPixelEye = (ex: number) => {
+      px(ex - 1, 17, 5, 1, p.hairSh);
+      px(ex, 19, 4, 3, '#f8fafc');
+      px(ex + 1, 19, 2, 3, p.eye);
+      px(ex + 1, 19, 1, 1, '#ffffff');
+      px(ex, 19, 4, 1, '#181014');
     };
-    drawEye(39);
-    drawEye(57);
+    drawPixelEye(17);
+    drawPixelEye(27);
 
-    // Sculpted nose bridge & shadow
-    ctx.strokeStyle = p.skinSh;
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(48, 41);
-    ctx.lineTo(47, 48);
-    ctx.lineTo(50, 48.5);
-    ctx.stroke();
+    // Nose bridge & shadow
+    px(23, 21, 2, 3, p.skinSh);
+    px(23, 21, 1, 2, p.skinHi);
 
-    // Mouth & subtle lower lip highlight
-    ctx.strokeStyle = '#8c4b45';
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.moveTo(42, 54);
-    ctx.quadraticCurveTo(48, 55.8, 54, 54);
-    ctx.stroke();
+    // Mouth
+    px(21, 26, 6, 1, '#8c4b45');
+    px(22, 27, 4, 1, p.skinSh);
 
-    // Hopper iconic mustache
-    if (id === 'hopper') {
-      ctx.fillStyle = p.hair;
-      ctx.beginPath();
-      ctx.ellipse(48, 52.2, 8.5, 2.8, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Eleven telekinetic nosebleed
+    // Signature character facial markers
     if (id === 'eleven') {
-      ctx.fillStyle = '#dc2626';
-      ctx.fillRect(45.5, 48.5, 2.2, 5.2);
+      px(22, 24, 1, 3, '#dc2626');
+    }
+    if (id === 'hopper') {
+      px(19, 25, 10, 2, p.hair);
+      px(20, 25, 8, 1, p.hairHi);
     }
 
-    // Layered Hair / Hat
+    // Hair / Hat with crisp pixel silhouette
     if (p.hat) {
-      // Hair peeks below cap/hat
-      ctx.fillStyle = p.hair;
-      ctx.beginPath();
-      ctx.arc(48, 29, 21, Math.PI, Math.PI * 2);
-      ctx.fill();
+      px(13, 12, 22, 4, p.hair);
       if (id === 'dustin') {
-        // Curly sides under Thinking Cap
-        for (const cx of [27, 29, 67, 69]) {
-          ctx.beginPath();
-          ctx.arc(cx, 35, 5.5, 0, Math.PI * 2);
-          ctx.fill();
-        }
+        // Curly locks poking from under Thinking Cap
+        px(11, 14, 4, 7, PIXEL_BIBLE.inkOutline);
+        px(33, 14, 4, 7, PIXEL_BIBLE.inkOutline);
+        px(12, 15, 3, 5, p.hair);
+        px(33, 15, 3, 5, p.hair);
+        px(12, 16, 2, 2, p.hairHi);
       }
-      // Cap / Sheriff Hat crown
-      ctx.fillStyle = p.hat;
-      ctx.beginPath();
-      ctx.ellipse(48, 24, 21, 12, 0, Math.PI, Math.PI * 2);
-      ctx.fill();
-      ctx.fillRect(27, 21, 42, 7);
-      // White front panel (Dustin) or Sheriff star / Camo band
+      // Hat crown & brim
+      px(13, 6, 22, 8, PIXEL_BIBLE.inkOutline);
+      px(14, 7, 20, 6, p.hat);
       if (p.hatAccent) {
-        ctx.fillStyle = p.hatAccent;
         if (id === 'hopper') {
-          ctx.fillRect(45, 21, 6, 5);
+          px(22, 9, 4, 3, p.hatAccent);
         } else {
-          ctx.fillRect(36, 17, 24, 9);
+          px(18, 7, 12, 5, p.hatAccent);
         }
       }
-      // Hat brim
-      ctx.fillStyle = p.hat;
-      ctx.beginPath();
-      ctx.ellipse(48, 28, id === 'hopper' ? 28 : 24, 4.5, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#09070d';
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
+      const brimPad = id === 'hopper' ? 4 : 2;
+      px(12 - brimPad, 12, 24 + brimPad * 2, 3, PIXEL_BIBLE.inkOutline);
+      px(13 - brimPad, 13, 22 + brimPad * 2, 1, p.hat);
     } else {
-      // Rich volumetric 1980s hair silhouette
-      ctx.fillStyle = p.hair;
-      ctx.beginPath();
-      ctx.moveTo(26, 36);
-      ctx.quadraticCurveTo(24, 14, 48, 13);
-      ctx.quadraticCurveTo(72, 14, 70, 36);
-      ctx.quadraticCurveTo(64, 24, 48, 26);
-      ctx.quadraticCurveTo(32, 24, 26, 36);
-      ctx.closePath();
-      ctx.fill();
-      // Feathered hair sheen highlights
-      ctx.strokeStyle = p.hairHi;
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.moveTo(34, 20);
-      ctx.quadraticCurveTo(48, 15, 62, 20);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(32, 25);
-      ctx.quadraticCurveTo(46, 21, 58, 24);
-      ctx.stroke();
-      // Steve's extra feathered quiff height
+      // Sculpted 1980s pixel hair silhouette
+      px(13, 6, 22, 7, PIXEL_BIBLE.inkOutline);
+      px(12, 9, 24, 7, PIXEL_BIBLE.inkOutline);
+      px(14, 7, 20, 6, p.hair);
+      px(13, 10, 22, 5, p.hair);
+      // Hair sheen highlights
+      px(16, 8, 12, 2, p.hairHi);
+      px(15, 11, 8, 1, p.hairHi);
+      // Side bangs framing face
+      px(14, 14, 2, 5, p.hair);
+      px(32, 14, 2, 5, p.hairSh);
       if (id === 'steve') {
-        ctx.fillStyle = p.hair;
-        ctx.beginPath();
-        ctx.ellipse(48, 16, 18, 9, -0.08, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = p.hairHi;
-        ctx.lineWidth = 2.2;
-        ctx.beginPath();
-        ctx.moveTo(35, 16);
-        ctx.quadraticCurveTo(48, 10, 62, 16);
-        ctx.stroke();
+        // Iconic elevated feathered quiff
+        px(14, 4, 20, 4, PIXEL_BIBLE.inkOutline);
+        px(15, 5, 18, 3, p.hair);
+        px(17, 6, 13, 1, p.hairHi);
       }
     }
 
-    // Max's iconic Walkman headphones
+    // Max's Walkman headphones
     if (id === 'max') {
-      ctx.strokeStyle = '#cbd5e1';
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.arc(48, 36, 24, Math.PI * 1.06, Math.PI * 1.94);
-      ctx.stroke();
-      ctx.fillStyle = '#e2e8f0';
-      ctx.fillRect(21, 35, 6, 14);
-      ctx.fillRect(69, 35, 6, 14);
-      ctx.fillStyle = '#fb7185';
-      ctx.fillRect(22, 37, 4, 10);
-      ctx.fillRect(70, 37, 4, 10);
+      px(11, 15, 2, 9, PIXEL_BIBLE.inkOutline);
+      px(35, 15, 2, 9, PIXEL_BIBLE.inkOutline);
+      px(11, 16, 2, 7, '#e2e8f0');
+      px(35, 16, 2, 7, '#e2e8f0');
+      px(12, 17, 1, 5, '#fb7185');
+      px(35, 17, 1, 5, '#fb7185');
+      px(13, 7, 22, 1, '#cbd5e1');
     }
   }
 
-  // Subtle pixel-dither texture overlay for crisp HD pixel-art cohesion
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.08)';
-  for (let y = 0; y < 96; y += 3) {
-    ctx.fillRect(0, y, 96, 1);
-  }
-  ctx.restore();
+  // Crisp 1px inner frame vignette
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(0.5, 0.5, 47, 47);
 
-  const url = canvas.toDataURL();
+  // Integer upscale 2x (48x48 -> 96x96) with zero smoothing for razor-sharp pixel art
+  const out = createOffscreenCanvas(
+    PIXEL_BIBLE.portraitOutputSize,
+    PIXEL_BIBLE.portraitOutputSize
+  );
+  const octx = out.getContext('2d')!;
+  octx.imageSmoothingEnabled = false;
+  octx.drawImage(low, 0, 0, PIXEL_BIBLE.portraitOutputSize, PIXEL_BIBLE.portraitOutputSize);
+
+  const url = out.toDataURL();
   PORTRAIT_CACHE.set(id, url);
   return url;
 }
@@ -605,11 +492,14 @@ export function drawCharacterSprite(
   ctx.scale(scaleX, scaleY);
   const c = (col: string) => (hitFlash ? '#ffffff' : col);
 
-  const drawRounded = (rx: number, ry: number, rw: number, rh: number, r: number, fillCol: string) => {
+  // Pixel-snapped 2px-grid block helper so characters match the 48x48 pixel-art world
+  const drawRounded = (rx: number, ry: number, rw: number, rh: number, _r: number, fillCol: string) => {
     ctx.fillStyle = c(fillCol);
-    ctx.beginPath();
-    ctx.roundRect(Math.round(rx), Math.round(ry - bob), Math.round(rw), Math.round(rh), r);
-    ctx.fill();
+    const sx = Math.round(rx / 2) * 2;
+    const sy = Math.round((ry - bob) / 2) * 2;
+    const sw = Math.max(2, Math.round(rw / 2) * 2);
+    const sh = Math.max(2, Math.round(rh / 2) * 2);
+    ctx.fillRect(sx, sy, sw, sh);
   };
 
   // Articulated legs + jeans shading + 80s sneakers with white soles
@@ -1160,7 +1050,7 @@ export function drawEnemySprite(
 }
 
 /* -------------------------------------------------------------------------- */
-/* 4. HIGH-DETAIL 48x48 MULTI-VARIANT BIOME TILES (NO REPETITIVE GRID LOOK!)  */
+/* 4. HIGH-DETAIL 48x48 MULTI-VARIANT BIOME TILES (VISUAL BIBLE COMPLIANT)    */
 /* -------------------------------------------------------------------------- */
 export function getBiomeTileCanvas(
   biome: string,
@@ -1172,12 +1062,13 @@ export function getBiomeTileCanvas(
   const key = `${biome}_${tile}_${v}_${isFrontWall ? 1 : 0}`;
   if (TILE_CACHE.has(key)) return TILE_CACHE.get(key)!;
 
+  const palette = BIOME_PALETTES[biome as MapId] || BIOME_PALETTES.hawkins;
   const size = 48;
   const c = createOffscreenCanvas(size, size);
   const ctx = c.getContext('2d')!;
   ctx.imageSmoothingEnabled = false;
 
-  // Fine micro-grain helper for realistic pixel-art surface texture
+  // Fine 2px-grid micro-grain helper for cohesive pixel-art surface texture
   const addGrain = (density: number, lightCol: string, darkCol: string, seed: number) => {
     for (let i = 0; i < density; i++) {
       const gx = Math.floor(hash2d(i, v, seed) * 24) * 2;
@@ -1188,346 +1079,399 @@ export function getBiomeTileCanvas(
   };
 
   if (tile === 0) {
-    // Realistic weathered 1986 Hawkins rain-slicked asphalt (NO repeating dash per tile!)
-    ctx.fillStyle = '#252b3b';
+    // Rain-slicked 1986 Hawkins asphalt with pixel puddles & tar seams
+    ctx.fillStyle = '#272f42';
     ctx.fillRect(0, 0, size, size);
-    addGrain(46, '#30374c', '#1c212e', 101);
+    addGrain(44, '#343e57', '#1d2333', 101);
 
-    // Subtle aggregate cracks & tar patches depending on variant
     if (v === 1) {
-      ctx.fillStyle = '#181c28';
+      // Hairline asphalt crack
+      ctx.fillStyle = '#161b29';
       ctx.fillRect(10, 14, 14, 2);
       ctx.fillRect(22, 16, 2, 10);
       ctx.fillRect(24, 24, 8, 2);
     } else if (v === 2) {
-      // Wet asphalt puddle reflecting cool moonlight
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
-      ctx.beginPath();
-      ctx.ellipse(24, 26, 15, 9, 0.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(186, 230, 253, 0.16)';
-      ctx.fillRect(16, 22, 10, 2);
+      // Wet puddle catching cool moonlight & subtle neon glint
+      ctx.fillStyle = '#1f3654';
+      ctx.fillRect(10, 20, 26, 12);
+      ctx.fillRect(14, 18, 18, 16);
+      ctx.fillStyle = 'rgba(125, 211, 252, 0.24)';
+      ctx.fillRect(14, 22, 14, 2);
+      ctx.fillRect(20, 28, 10, 2);
     } else if (v === 3) {
-      // Subtle patched tarmac sheen
-      ctx.fillStyle = '#202636';
-      ctx.fillRect(6, 8, 20, 16);
-      ctx.fillStyle = '#2e364a';
-      ctx.fillRect(6, 8, 20, 2);
+      // Patched tarmac slab
+      ctx.fillStyle = '#21283a';
+      ctx.fillRect(6, 8, 22, 16);
+      ctx.fillStyle = '#333d54';
+      ctx.fillRect(6, 8, 22, 2);
     }
   } else if (tile === 1) {
-    // 2.5D Architectural Roof vs Front-Facing Brick/Stone Facade
-    const roofBase =
-      biome === 'creel_house'
-        ? '#261720'
-        : biome === 'lab'
-        ? '#212b3a'
-        : biome === 'school'
-        ? '#2a3342'
-        : '#221e2e';
-    const roofHi =
-      biome === 'creel_house'
-        ? '#3b2432'
-        : biome === 'lab'
-        ? '#314054'
-        : '#352f47';
-
+    // 2.5D Architectural Roof vs Biome-Distinct Front Facade
     if (!isFrontWall) {
-      // Top-down architectural roof shingles / HVAC vents / slate panels
-      ctx.fillStyle = roofBase;
+      // Structured roof shingles / tar-and-gravel deck with skylight / HVAC / chimney
+      ctx.fillStyle = palette.wallTop;
       ctx.fillRect(0, 0, size, size);
       for (let y = 0; y < size; y += 8) {
-        ctx.fillStyle = y % 16 === 0 ? roofHi : roofBase;
+        ctx.fillStyle = y % 16 === 0 ? palette.wallTopHi : palette.wallTop;
         ctx.fillRect(0, y, size, 6);
-        ctx.fillStyle = '#14111c';
+        ctx.fillStyle = PIXEL_BIBLE.inkOutline;
         ctx.fillRect(0, y + 6, size, 2);
       }
-      addGrain(20, 'rgba(255,255,255,0.05)', 'rgba(0,0,0,0.12)', 201);
+      // Subtle vertical shingle seams
+      ctx.fillStyle = 'rgba(11, 8, 18, 0.45)';
+      for (let y = 0; y < size; y += 8) {
+        const shift = ((y / 8) % 2) * 12;
+        ctx.fillRect((12 + shift) % 48, y, 2, 6);
+        ctx.fillRect((36 + shift) % 48, y, 2, 6);
+      }
+      addGrain(18, 'rgba(255,255,255,0.06)', 'rgba(0,0,0,0.12)', 201);
+
       if (v === 2 && (biome === 'hawkins' || biome === 'lab' || biome === 'school')) {
-        // Rooftop metallic AC vent / skylight detail
-        ctx.fillStyle = '#151924';
+        // Pixel-art metallic HVAC vent unit
+        ctx.fillStyle = PIXEL_BIBLE.inkOutline;
         ctx.fillRect(10, 10, 28, 24);
-        ctx.fillStyle = '#3b475e';
+        ctx.fillStyle = '#475569';
         ctx.fillRect(12, 12, 24, 20);
-        ctx.fillStyle = '#1e2636';
-        for (let sy = 15; sy < 30; sy += 4) {
-          ctx.fillRect(15, sy, 18, 2);
+        ctx.fillStyle = '#64748b';
+        ctx.fillRect(12, 12, 24, 4);
+        ctx.fillStyle = '#1e293b';
+        for (let sy = 18; sy < 30; sy += 4) {
+          ctx.fillRect(16, sy, 16, 2);
         }
+      } else if (v === 1 && biome === 'creel_house') {
+        // Victorian slate dormer vent
+        ctx.fillStyle = PIXEL_BIBLE.inkOutline;
+        ctx.fillRect(14, 14, 20, 16);
+        ctx.fillStyle = '#5c3144';
+        ctx.fillRect(16, 16, 16, 12);
+        ctx.fillStyle = '#9f1239';
+        ctx.fillRect(20, 20, 8, 4);
       }
     } else {
-      // Front-facing building wall facade with cornice, realistic bricks, & warm glowing windows
-      const wallBase =
-        biome === 'creel_house'
-          ? '#4b2c36'
-          : biome === 'lab'
-          ? '#3b4a5e'
-          : biome === 'school'
-          ? '#593b3b'
-          : '#43354a';
-      const wallBrick =
-        biome === 'creel_house'
-          ? '#633c48'
-          : biome === 'lab'
-          ? '#4c5f78'
-          : biome === 'school'
-          ? '#734d4d'
-          : '#594763';
-
-      ctx.fillStyle = roofBase;
-      ctx.fillRect(0, 0, size, 12);
-      // Stone cornice trim
-      ctx.fillStyle = '#8b87a8';
+      // Front-facing biome-specific architectural facade
+      ctx.fillStyle = palette.wallTop;
+      ctx.fillRect(0, 0, size, 10);
+      // Cornice highlight & shadow underhang
+      ctx.fillStyle = palette.wallParapet;
       ctx.fillRect(0, 10, size, 3);
-      ctx.fillStyle = '#191524';
+      ctx.fillStyle = PIXEL_BIBLE.inkOutline;
       ctx.fillRect(0, 13, size, 2);
 
-      // Wall masonry body
-      ctx.fillStyle = wallBase;
-      ctx.fillRect(0, 15, size, 33);
-      for (let ry = 17; ry < 44; ry += 6) {
+      // Masonry body
+      ctx.fillStyle = palette.wallFacade;
+      ctx.fillRect(0, 15, size, 29);
+      for (let ry = 17; ry < 42; ry += 6) {
         const offset = ((ry - 17) / 6) % 2 === 0 ? 0 : 6;
         for (let rx = -offset; rx < size; rx += 12) {
-          ctx.fillStyle = wallBrick;
+          ctx.fillStyle = palette.wallBrick;
           ctx.fillRect(rx + 1, ry, 10, 4);
         }
       }
       // Baseboard plinth
-      ctx.fillStyle = '#1b1724';
+      ctx.fillStyle = '#181424';
       ctx.fillRect(0, 44, size, 4);
 
-      // Illuminated 1986 storefront / Victorian / lab windows on variants 0 & 2
-      if (v === 0 || v === 2) {
-        const winGlow =
-          biome === 'creel_house'
-            ? '#b91c3c'
-            : biome === 'lab'
-            ? '#38bdf8'
-            : '#f59e0b';
-        const winCore =
-          biome === 'creel_house'
-            ? '#fda4af'
-            : biome === 'lab'
-            ? '#bae6fd'
-            : '#fef3c7';
-        ctx.fillStyle = '#14111c';
-        ctx.fillRect(10, 19, 28, 20);
-        ctx.fillStyle = winGlow;
-        ctx.fillRect(12, 21, 24, 16);
-        ctx.fillStyle = winCore;
-        ctx.fillRect(14, 23, 9, 6);
-        ctx.fillRect(25, 23, 9, 6);
-        // Window muntins & sill
-        ctx.fillStyle = '#1f1b29';
-        ctx.fillRect(23, 21, 2, 16);
-        ctx.fillRect(12, 29, 24, 2);
-        ctx.fillStyle = '#736d8a';
-        ctx.fillRect(8, 39, 32, 3);
+      if (biome === 'school' && (v === 1 || v === 3)) {
+        // 1986 High School hallway steel lockers
+        ctx.fillStyle = PIXEL_BIBLE.inkOutline;
+        ctx.fillRect(4, 16, 40, 28);
+        for (let lx = 6; lx < 42; lx += 12) {
+          ctx.fillStyle = '#334e68';
+          ctx.fillRect(lx, 18, 10, 24);
+          ctx.fillStyle = '#486581';
+          ctx.fillRect(lx, 18, 10, 3);
+          ctx.fillStyle = '#102a43';
+          ctx.fillRect(lx + 2, 22, 6, 2);
+          ctx.fillRect(lx + 2, 26, 6, 2);
+          ctx.fillStyle = '#fbbf24';
+          ctx.fillRect(lx + 7, 31, 2, 2);
+        }
+      } else if (biome === 'lab') {
+        // Sterile Hawkins Lab steel wall plating + caution hazard stripe + cyan viewport
+        ctx.fillStyle = '#334659';
+        ctx.fillRect(0, 15, size, 29);
+        ctx.fillStyle = '#4a627a';
+        ctx.fillRect(2, 17, 44, 22);
+        ctx.fillStyle = '#1e2c3b';
+        ctx.fillRect(23, 17, 2, 22);
+        // Yellow/black lab baseboard stripe
+        for (let hx = 0; hx < size; hx += 8) {
+          ctx.fillStyle = (hx / 8) % 2 === 0 ? '#eab308' : '#18181b';
+          ctx.fillRect(hx, 40, 8, 4);
+        }
+        if (v === 0 || v === 2) {
+          ctx.fillStyle = PIXEL_BIBLE.inkOutline;
+          ctx.fillRect(8, 20, 32, 14);
+          ctx.fillStyle = '#0ea5e9';
+          ctx.fillRect(10, 22, 28, 10);
+          ctx.fillStyle = '#bae6fd';
+          ctx.fillRect(12, 24, 12, 4);
+        }
+      } else if (biome === 'creel_house') {
+        // Victorian wainscoting + creeping crimson cracks + arched red-lit window
+        ctx.fillStyle = '#361b25';
+        ctx.fillRect(0, 32, size, 12);
+        ctx.fillStyle = '#693949';
+        ctx.fillRect(0, 30, size, 2);
+        if (v === 0 || v === 2) {
+          ctx.fillStyle = PIXEL_BIBLE.inkOutline;
+          ctx.fillRect(10, 17, 28, 22);
+          ctx.fillStyle = palette.windowGlow;
+          ctx.fillRect(12, 19, 24, 18);
+          ctx.fillStyle = palette.windowCore;
+          ctx.fillRect(14, 21, 8, 7);
+          ctx.fillRect(26, 21, 8, 7);
+          ctx.fillStyle = '#241219';
+          ctx.fillRect(23, 19, 2, 18);
+          ctx.fillRect(12, 29, 24, 2);
+        } else {
+          // Creeping dark crimson crack along wallpaper
+          ctx.fillStyle = '#9f1239';
+          ctx.fillRect(22, 18, 2, 8);
+          ctx.fillRect(24, 24, 2, 8);
+          ctx.fillRect(20, 26, 2, 6);
+        }
+      } else if (biome === 'cemetery') {
+        // Weathered cemetery stone perimeter wall with moss patches
+        ctx.fillStyle = '#2b4a3e';
+        if (v % 2 === 0) {
+          ctx.fillRect(6, 36, 12, 6);
+          ctx.fillRect(30, 18, 10, 4);
+        }
+        // Wrought-iron top fence spikes
+        ctx.fillStyle = '#11131f';
+        for (let ix = 4; ix < size; ix += 8) {
+          ctx.fillRect(ix, 2, 2, 10);
+        }
+        ctx.fillRect(0, 6, size, 2);
+      } else if (v === 0 || v === 2) {
+        // Illuminated 1986 Hawkins / School storefront windows with interior display glint
+        ctx.fillStyle = PIXEL_BIBLE.inkOutline;
+        ctx.fillRect(8, 18, 32, 21);
+        ctx.fillStyle = palette.windowGlow;
+        ctx.fillRect(10, 20, 28, 17);
+        ctx.fillStyle = palette.windowCore;
+        ctx.fillRect(12, 22, 10, 6);
+        ctx.fillRect(26, 22, 10, 6);
+        // Subtle 80s shop shelf silhouette inside window
+        ctx.fillStyle = 'rgba(20, 14, 30, 0.35)';
+        ctx.fillRect(12, 32, 24, 5);
+        // Muntins & stone sill
+        ctx.fillStyle = '#1c1829';
+        ctx.fillRect(23, 20, 2, 17);
+        ctx.fillRect(10, 29, 28, 2);
+        ctx.fillStyle = '#8b84a3';
+        ctx.fillRect(6, 39, 36, 3);
       }
     }
   } else if (tile === 2) {
-    // Rich nocturnal Hawkins meadow grass with multi-tone blades, clover, and soil depth
-    const bg = biome === 'cemetery' ? '#1f3334' : '#1b362b';
+    // Rich nocturnal meadow grass with multi-tone blades & forest litter
+    const bg = biome === 'cemetery' ? '#203638' : '#1d3b2f';
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, size, size);
-    addGrain(40, biome === 'cemetery' ? '#2a4547' : '#254a3a', '#13261e', 301);
+    addGrain(38, biome === 'cemetery' ? '#2d4c4f' : '#285240', '#142921', 301);
 
-    // Individual pixel-art grass tufts
     for (let i = 0; i < 8; i++) {
       const gx = 4 + Math.floor(hash2d(i, v, 311) * 38);
       const gy = 6 + Math.floor(hash2d(i + 19, v, 317) * 36);
-      ctx.fillStyle = '#12241c';
+      ctx.fillStyle = '#11241c';
       ctx.fillRect(gx, gy + 4, 6, 2);
-      ctx.fillStyle = biome === 'cemetery' ? '#365b5c' : '#2f634c';
+      ctx.fillStyle = biome === 'cemetery' ? '#3a6263' : '#316b52';
       ctx.fillRect(gx, gy, 2, 5);
       ctx.fillRect(gx + 3, gy - 1, 2, 6);
-      ctx.fillStyle = biome === 'cemetery' ? '#4d7d7d' : '#458a6a';
+      ctx.fillStyle = biome === 'cemetery' ? '#568c8c' : '#4a9472';
       ctx.fillRect(gx + 3, gy - 1, 2, 2);
     }
-    // Occasional tiny wildflower or fallen autumn leaf
     if (v === 3 && biome === 'forest') {
       ctx.fillStyle = '#b45309';
       ctx.fillRect(16, 20, 4, 2);
       ctx.fillStyle = '#d97706';
-      ctx.fillRect(32, 34, 3, 2);
+      ctx.fillRect(32, 34, 4, 2);
     }
   } else if (tile === 3) {
-    // Layered moonlit Mirkwood pine tree with grounded trunk, canopy shadow, & needle clusters
-    ctx.fillStyle = biome === 'cemetery' ? '#1c2e30' : '#182e24';
+    // Layered pixel-art Mirkwood pine tree with grounded trunk & moonlit needle crown
+    ctx.fillStyle = biome === 'cemetery' ? '#1c2f32' : '#183025';
     ctx.fillRect(0, 0, size, size);
-    // Cast forest canopy shadow
-    ctx.fillStyle = 'rgba(6, 12, 10, 0.6)';
-    ctx.beginPath();
-    ctx.ellipse(25, 38, 19, 9, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // Contact canopy shadow
+    ctx.fillStyle = 'rgba(6, 12, 10, 0.62)';
+    ctx.fillRect(8, 34, 32, 10);
+    ctx.fillRect(12, 32, 24, 14);
     // Textured bark trunk
-    ctx.fillStyle = '#3b2216';
+    ctx.fillStyle = PIXEL_BIBLE.inkOutline;
+    ctx.fillRect(18, 28, 12, 16);
+    ctx.fillStyle = '#472819';
     ctx.fillRect(20, 28, 8, 14);
-    ctx.fillStyle = '#5c3825';
-    ctx.fillRect(21, 28, 3, 13);
-    // Tiered dark pine boughs with crisp moonlit top rim
+    ctx.fillStyle = '#6b402a';
+    ctx.fillRect(20, 28, 3, 13);
+    // Tiered pixel-stepped pine boughs
     const tiers = [
-      { y: 24, rx: 19, ry: 11, col: '#133326' },
-      { y: 17, rx: 16, ry: 9, col: '#1c4a37' },
-      { y: 11, rx: 12, ry: 7.5, col: '#28634b' },
-      { y: 6, rx: 7, ry: 5, col: '#3a8566' },
+      { x: 6, y: 20, w: 36, h: 12, col: '#133829', hi: '#1e523d' },
+      { x: 10, y: 12, w: 28, h: 10, col: '#1c4d39', hi: '#2b6e53' },
+      { x: 14, y: 6, w: 20, h: 8, col: '#28664d', hi: '#3d8f6e' },
+      { x: 18, y: 2, w: 12, h: 6, col: '#3a8768', hi: '#6ee7b7' },
     ];
     for (const t of tiers) {
+      const shift = (v - 1.5) > 0 ? 1 : 0;
+      ctx.fillStyle = PIXEL_BIBLE.inkOutline;
+      ctx.fillRect(t.x - 2 + shift, t.y, t.w + 4, t.h + 2);
       ctx.fillStyle = t.col;
-      ctx.beginPath();
-      ctx.ellipse(24 + (v - 1.5) * 0.8, t.y, t.rx, t.ry, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillRect(t.x + shift, t.y, t.w, t.h);
+      ctx.fillStyle = t.hi;
+      ctx.fillRect(t.x + 2 + shift, t.y, Math.max(4, t.w - 8), 2);
     }
-    // Moonlit needle rim flecks
-    ctx.fillStyle = '#6ee7b7';
-    ctx.globalAlpha = 0.32;
-    ctx.fillRect(20, 4, 6, 2);
-    ctx.fillRect(15, 10, 8, 2);
-    ctx.fillRect(26, 15, 7, 2);
-    ctx.globalAlpha = 1;
   } else if (tile === 4) {
-    // Creel House aged Victorian mahogany planks with wood grain & nail heads
-    ctx.fillStyle = '#472c20';
+    // Aged Victorian mahogany planks (Creel House / Forest Dock)
+    ctx.fillStyle = '#4a2e22';
     ctx.fillRect(0, 0, size, size);
-    const tones = ['#543426', '#4a2e22', '#5c392a', '#43291e'];
+    const tones = ['#593728', '#4d3023', '#613c2c', '#452a1f'];
     for (let row = 0; row < 4; row++) {
       const y = row * 12;
       ctx.fillStyle = tones[(row + v) % tones.length];
       ctx.fillRect(0, y, size, 10);
-      // Subtle wood grain streaks
-      ctx.fillStyle = 'rgba(255, 220, 185, 0.06)';
-      ctx.fillRect(4 + ((row * 9 + v * 7) % 24), y + 3, 18, 2);
+      ctx.fillStyle = 'rgba(255, 224, 190, 0.08)';
+      ctx.fillRect(4 + ((row * 9 + v * 7) % 24), y + 2, 18, 2);
       ctx.fillStyle = '#26160f';
       ctx.fillRect(0, y + 10, size, 2);
-      // Plank seam + nails
-      const seamX = (row * 17 + v * 11) % 40 + 4;
+      const seamX = ((row * 17 + v * 11) % 38) + 4;
       ctx.fillRect(seamX, y, 2, 10);
       ctx.fillStyle = '#170d09';
-      ctx.fillRect(seamX + 3, y + 2, 2, 2);
-      ctx.fillRect(seamX + 3, y + 7, 2, 2);
+      ctx.fillRect(seamX + 4, y + 2, 2, 2);
+      ctx.fillRect(seamX + 4, y + 7, 2, 2);
     }
   } else if (tile === 5) {
-    // 1980s School / Hawkins Lab waxed checkered linoleum with fluorescent floor sheen
-    ctx.fillStyle = '#2d3a4d';
+    // 1986 School / Hawkins Lab waxed checkered linoleum
+    const darkSq = biome === 'lab' ? '#2c3d4f' : '#313f54';
+    const lightSq = biome === 'lab' ? '#3a5066' : '#40526b';
+    ctx.fillStyle = darkSq;
     ctx.fillRect(0, 0, size, size);
-    ctx.fillStyle = '#3b4c63';
+    ctx.fillStyle = lightSq;
     ctx.fillRect(0, 0, 24, 24);
     ctx.fillRect(24, 24, 24, 24);
-    // Grout lines
-    ctx.fillStyle = '#1e2736';
-    ctx.fillRect(0, 23, size, 2);
-    ctx.fillRect(23, 0, 2, size);
-    ctx.fillRect(0, 47, size, 1);
-    ctx.fillRect(47, 0, 1, size);
-    // Scuff & glossy tile highlight
-    ctx.fillStyle = biome === 'lab' ? 'rgba(125, 211, 252, 0.14)' : 'rgba(255, 255, 255, 0.08)';
-    ctx.fillRect(3, 3, 10, 3);
-    ctx.fillRect(27, 27, 10, 3);
-    if (v === 2) {
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
-      ctx.fillRect(14, 30, 14, 4);
-    }
+    ctx.fillStyle = '#1d2736';
+    ctx.fillRect(0, 22, size, 2);
+    ctx.fillRect(22, 0, 2, size);
+    ctx.fillRect(0, 46, size, 2);
+    ctx.fillRect(46, 0, 2, size);
+    ctx.fillStyle = biome === 'lab' ? 'rgba(125, 211, 252, 0.18)' : 'rgba(255, 255, 255, 0.1)';
+    ctx.fillRect(4, 4, 10, 2);
+    ctx.fillRect(28, 28, 10, 2);
   } else if (tile === 6) {
-    // Deep water / NINA isolation tank with layered caustic depth
-    ctx.fillStyle = biome === 'lab' ? '#0b4459' : '#0f2d4a';
+    // Lover's Lake deep water / NINA Isolation Tank with caustic shimmer
+    ctx.fillStyle = biome === 'lab' ? '#0c4b63' : '#103252';
     ctx.fillRect(0, 0, size, size);
-    ctx.fillStyle = biome === 'lab' ? '#0e5873' : '#163f66';
-    ctx.fillRect(0, 6, size, 14);
+    ctx.fillStyle = biome === 'lab' ? '#106280' : '#184773';
+    ctx.fillRect(0, 6, size, 12);
     ctx.fillRect(0, 28, size, 12);
     ctx.fillStyle = biome === 'lab' ? '#7dd3fc' : '#60a5fa';
-    ctx.globalAlpha = 0.45;
+    ctx.globalAlpha = 0.5;
     ctx.fillRect(6 + v * 4, 10, 14, 2);
     ctx.fillRect(20 - v * 3, 32, 16, 2);
+    if (biome === 'forest' && v === 2) {
+      // Eerie crimson underwater rift reflection on Lover's Lake
+      ctx.fillStyle = '#f43f5e';
+      ctx.globalAlpha = 0.28;
+      ctx.fillRect(10, 20, 24, 6);
+    }
     ctx.globalAlpha = 1;
   } else if (tile === 7) {
-    // Upside Down glistening organic crust with bioluminescent crimson capillary vines
-    ctx.fillStyle = '#220f1c';
+    // Distinct Underground damp cavern vs Upside Down charred crimson organic crust
+    const isUnderground = biome === 'underground';
+    ctx.fillStyle = isUnderground ? '#251a28' : '#260f1d';
     ctx.fillRect(0, 0, size, size);
-    addGrain(48, '#36182c', '#140810', 701);
-    // Raised sinew ridges
-    ctx.strokeStyle = '#4a1830';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(0, 10 + v * 7);
-    ctx.bezierCurveTo(16, 4 + v * 5, 32, 34 - v * 4, 48, 22 + v * 3);
-    ctx.stroke();
-    ctx.strokeStyle = '#9f1239';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(4, 42 - v * 6);
-    ctx.quadraticCurveTo(24, 20, 44, 12 + v * 5);
-    ctx.stroke();
+    addGrain(
+      46,
+      isUnderground ? '#38293d' : '#3d1930',
+      isUnderground ? '#160f19' : '#170811',
+      701
+    );
+    // Pixel-stepped creeping veins / magma-crimson tendrils
+    ctx.fillStyle = isUnderground ? '#52223c' : '#5e1735';
+    ctx.fillRect(0, 10 + v * 6, 18, 4);
+    ctx.fillRect(16, 12 + v * 6, 16, 4);
+    ctx.fillRect(30, 16 + v * 4, 18, 4);
+    ctx.fillStyle = isUnderground ? '#9f1239' : '#be123c';
+    ctx.fillRect(4, 34 - v * 4, 16, 2);
+    ctx.fillRect(18, 30 - v * 4, 20, 2);
     if (v === 1 || v === 3) {
       ctx.fillStyle = '#fb7185';
-      ctx.fillRect(18 + v * 4, 14 + v * 5, 3, 3);
+      ctx.fillRect(18 + v * 4, 14 + v * 4, 4, 4);
+      ctx.fillStyle = '#ffe4e6';
+      ctx.fillRect(20 + v * 4, 16 + v * 4, 2, 2);
     }
   } else if (tile === 8) {
-    // Upside Down thick fleshy vine wall with pulsing rib tendons
-    ctx.fillStyle = '#180812';
+    // Underground cavern rock wall vs Upside Down pulsing fleshy hive monolith
+    const isUnderground = biome === 'underground';
+    ctx.fillStyle = PIXEL_BIBLE.inkOutline;
     ctx.fillRect(0, 0, size, size);
-    ctx.fillStyle = '#381226';
-    ctx.beginPath();
-    ctx.roundRect(2, 2, 44, 44, 6);
-    ctx.fill();
+    ctx.fillStyle = isUnderground ? '#2f2233' : '#3d1227';
+    ctx.fillRect(2, 2, 44, 44);
+    // Top rim highlight for strong wall-vs-floor readability
+    ctx.fillStyle = isUnderground ? '#4c3854' : '#6e1b3c';
+    ctx.fillRect(2, 2, 44, 6);
+    // Interlaced tendrils / root ribs
     for (let i = 0; i < 4; i++) {
-      ctx.strokeStyle = i % 2 === 0 ? '#6e1938' : '#4f1229';
-      ctx.lineWidth = 5;
-      ctx.beginPath();
-      ctx.moveTo(6 + i * 11, 2);
-      ctx.quadraticCurveTo(12 + i * 9, 24, 5 + i * 11, 46);
-      ctx.stroke();
+      ctx.fillStyle = i % 2 === 0 ? '#7f1d3a' : '#581229';
+      ctx.fillRect(6 + i * 10, 4, 4, 40);
+      ctx.fillStyle = '#9f1239';
+      ctx.fillRect(8 + i * 10, 10 + ((i + v) % 3) * 6, 2, 14);
     }
-    ctx.fillStyle = '#be123c';
-    ctx.fillRect(14, 18, 20, 6);
+    ctx.fillStyle = '#e11d48';
+    ctx.fillRect(14, 20, 20, 6);
     ctx.fillStyle = '#fda4af';
-    ctx.fillRect(19, 20, 9, 2);
+    ctx.fillRect(18, 22, 10, 2);
   } else if (tile === 9) {
-    // Creel House intricate Victorian damask carpet with gold thread borders
-    ctx.fillStyle = '#5e162a';
+    // Creel House Victorian damask carpet with antique gold trim
+    ctx.fillStyle = '#63182d';
     ctx.fillRect(0, 0, size, size);
-    ctx.fillStyle = '#751c35';
+    ctx.fillStyle = '#7a1f38';
     ctx.fillRect(4, 4, 40, 40);
-    ctx.strokeStyle = '#9f2a47';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(8, 8, 32, 32);
-    // Ornamental diamond motif
-    ctx.fillStyle = '#4a1020';
-    ctx.beginPath();
-    ctx.moveTo(24, 10);
-    ctx.lineTo(38, 24);
-    ctx.lineTo(24, 38);
-    ctx.lineTo(10, 24);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = '#c28b42';
+    ctx.fillStyle = '#a32e4d';
+    ctx.fillRect(8, 8, 32, 2);
+    ctx.fillRect(8, 38, 32, 2);
+    ctx.fillRect(8, 8, 2, 32);
+    ctx.fillRect(38, 8, 2, 32);
+    ctx.fillStyle = '#4d1122';
+    ctx.fillRect(16, 16, 16, 16);
+    ctx.fillStyle = '#d49a4c';
     ctx.fillRect(22, 22, 4, 4);
   } else if (tile === 10) {
-    // Forest / Cemetery earthy gravel path with pebbles & worn ruts
-    ctx.fillStyle = '#3b332c';
+    // Forest / Cemetery earthy gravel path with worn pebbles
+    ctx.fillStyle = '#40372f';
     ctx.fillRect(0, 0, size, size);
-    addGrain(52, '#52473d', '#2b2520', 1001);
-    ctx.fillStyle = '#63564a';
-    ctx.fillRect(8 + v * 6, 12, 5, 3);
-    ctx.fillRect(28 - v * 4, 32, 6, 3);
+    addGrain(48, '#594d42', '#2e2722', 1001);
+    ctx.fillStyle = '#6b5d50';
+    ctx.fillRect(8 + v * 6, 12, 6, 4);
+    ctx.fillRect(28 - v * 4, 32, 6, 4);
     ctx.fillStyle = '#26201b';
-    ctx.fillRect(10 + v * 6, 15, 5, 2);
+    ctx.fillRect(10 + v * 6, 16, 6, 2);
   } else {
-    // Tile 11: Moonlit Hawkins plaza cobblestone with realistic mortar bevels
-    ctx.fillStyle = '#232636';
+    // Tile 11: Moonlit Hawkins plaza cobblestone OR Upside Down obsidian sanctum flagstones
+    const isUpside = biome === 'upside_down';
+    ctx.fillStyle = isUpside ? '#180a14' : '#252a3d';
     ctx.fillRect(0, 0, size, size);
     const stones = [
       [2, 2, 20, 20],
-      [25, 2, 21, 20],
-      [2, 25, 13, 21],
-      [18, 25, 28, 21],
+      [24, 2, 22, 20],
+      [2, 24, 14, 22],
+      [18, 24, 28, 22],
     ];
     stones.forEach(([sx, sy, sw, sh], idx) => {
-      const shade = ['#3a3f57', '#353a50', '#40455e', '#32374c'][(idx + v) % 4];
-      ctx.fillStyle = shade;
+      const shades = isUpside
+        ? ['#2e1627', '#271221', '#361a2e', '#24101e']
+        : ['#3f4661', '#383f57', '#464d6b', '#353c52'];
+      ctx.fillStyle = shades[(idx + v) % 4];
       ctx.fillRect(sx, sy, sw, sh);
-      ctx.fillStyle = 'rgba(226, 232, 240, 0.1)';
+      ctx.fillStyle = isUpside ? 'rgba(244, 63, 94, 0.24)' : 'rgba(226, 232, 240, 0.14)';
       ctx.fillRect(sx, sy, sw, 2);
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
       ctx.fillRect(sx, sy + sh - 2, sw, 2);
     });
+    if (isUpside && (v === 0 || v === 2)) {
+      // Glowing crimson mortar seam inside Vecna's sanctum
+      ctx.fillStyle = '#be123c';
+      ctx.fillRect(22, 4, 2, 18);
+      ctx.fillRect(16, 22, 24, 2);
+    }
   }
 
   TILE_CACHE.set(key, c);
@@ -1535,11 +1479,20 @@ export function getBiomeTileCanvas(
 }
 
 /* -------------------------------------------------------------------------- */
-/* 5. BAKED SCENERY PROPS (1986 CARS, STREETLAMPS, GRAVESTONES, CRATES)       */
+/* 5. BAKED SCENERY PROPS (CARS, LAMPS, DESKS, BENCHES, GRAVESTONES, RIFTS)   */
 /* -------------------------------------------------------------------------- */
 export function drawBakedSceneryProp(
   ctx: CanvasRenderingContext2D,
-  kind: 'retro_car' | 'streetlamp' | 'gravestone' | 'lab_pod' | 'creel_table' | 'vine_cluster',
+  kind:
+    | 'retro_car'
+    | 'streetlamp'
+    | 'gravestone'
+    | 'lab_pod'
+    | 'creel_table'
+    | 'vine_cluster'
+    | 'school_desk'
+    | 'hawkins_bench'
+    | 'rift_crack',
   x: number,
   y: number,
   color = '#7f1d1d'
@@ -1548,122 +1501,162 @@ export function drawBakedSceneryProp(
   ctx.translate(Math.round(x), Math.round(y));
 
   if (kind === 'retro_car') {
-    // 1986 Hawkins station wagon / sedan parked along the curb
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+    // Subtle warm headlight cone cast onto wet asphalt ahead
+    ctx.fillStyle = 'rgba(254, 240, 138, 0.12)';
     ctx.beginPath();
-    ctx.roundRect(-36, -15, 76, 36, 8);
+    ctx.moveTo(36, -12);
+    ctx.lineTo(74, -22);
+    ctx.lineTo(74, 22);
+    ctx.lineTo(36, 12);
+    ctx.closePath();
     ctx.fill();
+
+    // Grounded contact shadow
+    ctx.fillStyle = 'rgba(6, 5, 12, 0.58)';
+    ctx.fillRect(-38, -14, 78, 34);
     // Wheels
-    ctx.fillStyle = '#09090d';
-    ctx.fillRect(-28, -19, 12, 5);
-    ctx.fillRect(14, -19, 12, 5);
-    ctx.fillRect(-28, 14, 12, 5);
-    ctx.fillRect(14, 14, 12, 5);
-    // Metallic chassis
+    ctx.fillStyle = PIXEL_BIBLE.inkOutline;
+    ctx.fillRect(-28, -20, 12, 6);
+    ctx.fillRect(14, -20, 12, 6);
+    ctx.fillRect(-28, 14, 12, 6);
+    ctx.fillRect(14, 14, 12, 6);
+    // Chassis outline + body
+    ctx.fillStyle = PIXEL_BIBLE.inkOutline;
+    ctx.fillRect(-38, -18, 76, 36);
     ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.roundRect(-35, -17, 70, 34, 6);
-    ctx.fill();
-    ctx.strokeStyle = '#111018';
-    ctx.lineWidth = 2;
-    ctx.stroke();
+    ctx.fillRect(-36, -16, 72, 32);
+    // Hood sheen
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    ctx.fillRect(-34, -14, 68, 4);
     // Chrome bumpers
     ctx.fillStyle = '#cbd5e1';
-    ctx.fillRect(-37, -14, 3, 28);
-    ctx.fillRect(34, -14, 3, 28);
-    // Windshield & rear glass reflecting night sky
+    ctx.fillRect(-38, -14, 4, 28);
+    ctx.fillRect(34, -14, 4, 28);
+    // Windshield & rear glass
     ctx.fillStyle = '#17253d';
-    ctx.beginPath();
-    ctx.roundRect(-18, -13, 36, 26, 4);
-    ctx.fill();
-    ctx.fillStyle = '#334e78';
-    ctx.fillRect(-15, -11, 8, 22);
-    ctx.fillRect(8, -11, 7, 22);
-    // Roof panel with subtle moonlight highlight
+    ctx.fillRect(-18, -12, 36, 24);
+    ctx.fillStyle = '#3b5c8c';
+    ctx.fillRect(-16, -10, 8, 20);
+    ctx.fillRect(8, -10, 8, 20);
+    // Roof panel
     ctx.fillStyle = color;
     ctx.fillRect(-6, -12, 14, 24);
-    ctx.fillStyle = 'rgba(255,255,255,0.16)';
-    ctx.fillRect(-5, -10, 12, 4);
-    // Warm amber headlights & crimson taillights
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    ctx.fillRect(-4, -10, 10, 4);
+    // Headlights & crimson taillights
     ctx.fillStyle = '#fef08a';
-    ctx.fillRect(33, -13, 3, 6);
-    ctx.fillRect(33, 7, 3, 6);
+    ctx.fillRect(34, -12, 4, 6);
+    ctx.fillRect(34, 6, 4, 6);
     ctx.fillStyle = '#ef4444';
-    ctx.fillRect(-36, -13, 3, 6);
-    ctx.fillRect(-36, 7, 3, 6);
+    ctx.fillRect(-38, -12, 4, 6);
+    ctx.fillRect(-38, 6, 4, 6);
   } else if (kind === 'streetlamp') {
-    ctx.fillStyle = 'rgba(0,0,0,0.45)';
-    ctx.beginPath();
-    ctx.ellipse(0, 6, 10, 4, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#2b3140';
-    ctx.fillRect(-3, -34, 6, 40);
-    ctx.fillStyle = '#4b556b';
-    ctx.fillRect(-1, -34, 2, 40);
-    ctx.fillStyle = '#1f2430';
-    ctx.fillRect(-7, -38, 14, 5);
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.fillRect(-10, 2, 20, 6);
+    ctx.fillStyle = PIXEL_BIBLE.inkOutline;
+    ctx.fillRect(-4, -38, 8, 44);
+    ctx.fillStyle = '#333b4f';
+    ctx.fillRect(-2, -36, 4, 40);
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(-2, -36, 2, 40);
+    ctx.fillStyle = '#1e2433';
+    ctx.fillRect(-8, -40, 16, 6);
     ctx.fillStyle = '#fef08a';
-    ctx.fillRect(-5, -33, 10, 4);
+    ctx.fillRect(-6, -34, 12, 4);
   } else if (kind === 'gravestone') {
-    ctx.fillStyle = 'rgba(0,0,0,0.45)';
-    ctx.beginPath();
-    ctx.ellipse(2, 10, 14, 5, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#3b4252';
-    ctx.beginPath();
-    ctx.roundRect(-11, -18, 22, 28, [10, 10, 2, 2]);
-    ctx.fill();
-    ctx.fillStyle = '#566075';
-    ctx.fillRect(-9, -15, 4, 22);
+    ctx.fillStyle = 'rgba(0,0,0,0.48)';
+    ctx.fillRect(-12, 6, 26, 6);
+    ctx.fillStyle = PIXEL_BIBLE.inkOutline;
+    ctx.fillRect(-12, -18, 24, 28);
+    ctx.fillRect(-8, -22, 16, 4);
+    ctx.fillStyle = '#475063';
+    ctx.fillRect(-10, -16, 20, 24);
+    ctx.fillRect(-6, -20, 12, 4);
+    ctx.fillStyle = '#64708a';
+    ctx.fillRect(-10, -16, 4, 22);
     ctx.fillStyle = '#242936';
     ctx.fillRect(-6, -8, 12, 2);
-    ctx.fillRect(-4, -3, 8, 2);
-    ctx.fillStyle = '#2a4d3f';
-    ctx.fillRect(-11, 5, 8, 4);
+    ctx.fillRect(-4, -4, 8, 2);
+    ctx.fillStyle = '#2d5c48';
+    ctx.fillRect(-10, 4, 8, 4);
   } else if (kind === 'lab_pod') {
-    ctx.fillStyle = '#17202e';
-    ctx.beginPath();
-    ctx.roundRect(-18, -14, 36, 28, 5);
-    ctx.fill();
-    ctx.fillStyle = '#0e4c63';
+    ctx.fillStyle = 'rgba(0,0,0,0.48)';
+    ctx.fillRect(-20, -10, 42, 28);
+    ctx.fillStyle = PIXEL_BIBLE.inkOutline;
+    ctx.fillRect(-20, -16, 40, 32);
+    ctx.fillStyle = '#273549';
+    ctx.fillRect(-18, -14, 36, 28);
+    ctx.fillStyle = '#0e526b';
     ctx.fillRect(-14, -10, 28, 18);
     ctx.fillStyle = '#7dd3fc';
-    ctx.globalAlpha = 0.45;
-    ctx.fillRect(-11, -7, 8, 12);
+    ctx.globalAlpha = 0.55;
+    ctx.fillRect(-12, -8, 8, 12);
     ctx.globalAlpha = 1;
     ctx.fillStyle = '#38bdf8';
     ctx.fillRect(-14, 10, 6, 2);
     ctx.fillStyle = '#10b981';
-    ctx.fillRect(-5, 10, 6, 2);
+    ctx.fillRect(-4, 10, 6, 2);
   } else if (kind === 'creel_table') {
-    ctx.fillStyle = 'rgba(0,0,0,0.45)';
-    ctx.fillRect(-20, -10, 42, 24);
-    ctx.fillStyle = '#472518';
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.fillRect(-20, -8, 44, 24);
+    ctx.fillStyle = PIXEL_BIBLE.inkOutline;
+    ctx.fillRect(-22, -14, 44, 26);
+    ctx.fillStyle = '#4a2619';
     ctx.fillRect(-20, -12, 40, 22);
-    ctx.fillStyle = '#633524';
+    ctx.fillStyle = '#6b3927';
     ctx.fillRect(-18, -10, 36, 18);
-    // Flickering antique brass candelabrum
+    // Brass candelabrum
     ctx.fillStyle = '#d97706';
-    ctx.fillRect(-6, -4, 12, 3);
+    ctx.fillRect(-6, -4, 12, 4);
     ctx.fillStyle = '#fef3c7';
-    ctx.fillRect(-5, -10, 2, 6);
-    ctx.fillRect(3, -10, 2, 6);
+    ctx.fillRect(-6, -10, 2, 6);
+    ctx.fillRect(4, -10, 2, 6);
     ctx.fillStyle = '#fbbf24';
-    ctx.fillRect(-5, -13, 2, 3);
-    ctx.fillRect(3, -13, 2, 3);
+    ctx.fillRect(-6, -14, 2, 4);
+    ctx.fillRect(4, -14, 2, 4);
   } else if (kind === 'vine_cluster') {
-    ctx.strokeStyle = '#5c142c';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(-18, 8);
-    ctx.bezierCurveTo(-6, -10, 8, 12, 20, -6);
-    ctx.stroke();
-    ctx.strokeStyle = '#9f1239';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(-14, -8);
-    ctx.quadraticCurveTo(0, 6, 16, 10);
-    ctx.stroke();
+    ctx.fillStyle = '#5c142c';
+    ctx.fillRect(-18, 4, 12, 4);
+    ctx.fillRect(-8, 0, 14, 4);
+    ctx.fillRect(4, -4, 14, 4);
+    ctx.fillStyle = '#be123c';
+    ctx.fillRect(-14, -6, 10, 2);
+    ctx.fillRect(-4, -2, 12, 2);
+    ctx.fillRect(8, 2, 10, 2);
+  } else if (kind === 'school_desk') {
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fillRect(-16, -8, 34, 22);
+    ctx.fillStyle = PIXEL_BIBLE.inkOutline;
+    ctx.fillRect(-18, -12, 36, 22);
+    ctx.fillStyle = '#85583a';
+    ctx.fillRect(-16, -10, 32, 16);
+    ctx.fillStyle = '#a36e4a';
+    ctx.fillRect(-16, -10, 32, 4);
+    // Notebook paper on desk
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(-6, -6, 10, 8);
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(-4, -4, 6, 2);
+  } else if (kind === 'hawkins_bench') {
+    ctx.fillStyle = 'rgba(0,0,0,0.48)';
+    ctx.fillRect(-20, -2, 42, 14);
+    ctx.fillStyle = PIXEL_BIBLE.inkOutline;
+    ctx.fillRect(-22, -10, 44, 18);
+    ctx.fillStyle = '#6b4228';
+    ctx.fillRect(-20, -8, 40, 4);
+    ctx.fillRect(-20, -2, 40, 4);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(-18, -8, 4, 14);
+    ctx.fillRect(14, -8, 4, 14);
+  } else if (kind === 'rift_crack') {
+    ctx.fillStyle = 'rgba(225, 29, 72, 0.25)';
+    ctx.fillRect(-22, -8, 44, 16);
+    ctx.fillStyle = PIXEL_BIBLE.inkOutline;
+    ctx.fillRect(-18, -4, 36, 8);
+    ctx.fillStyle = '#e11d48';
+    ctx.fillRect(-16, -2, 32, 4);
+    ctx.fillStyle = '#ffe4e6';
+    ctx.fillRect(-8, -1, 16, 2);
   }
 
   ctx.restore();

@@ -20,6 +20,12 @@ import {
   serializeSaveData,
 } from './rules';
 import { computeObjectiveGuidance, ITEM_CATALOG, LORE_DOCUMENTS } from './story';
+import {
+  BIOME_PALETTES,
+  type GraphicsQuality,
+  GRAPHICS_QUALITY_PRESETS,
+  loadGraphicsQualityPreference,
+} from './visualBible';
 import type {
   CharacterId,
   Direction,
@@ -67,6 +73,7 @@ export interface HudSnapshot {
   minimap: {
     width: number;
     height: number;
+    terrainUrl: string | null;
     playerTx: number;
     playerTy: number;
     enemies: Array<{ tx: number; ty: number; isBoss: boolean }>;
@@ -143,6 +150,8 @@ export class StrangerThingsEngine {
   private resizeObserver: ResizeObserver | null = null;
   private glowSpriteCache = new Map<string, HTMLCanvasElement>();
   private mapTerrainCanvas: HTMLCanvasElement | null = null;
+  private minimapTerrainUrl: string | null = null;
+  private graphicsQuality: GraphicsQuality = loadGraphicsQualityPreference();
   private needsPausedRender = false;
   private storageWarned = false;
 
@@ -276,9 +285,21 @@ export class StrangerThingsEngine {
     this.canvas.width = this.viewW;
     this.canvas.height = this.viewH;
 
-    // 1/4-res lightmap for atmospheric volumetric pixel-art lighting at 60fps on mobile
-    this.lightCanvas.width = Math.max(120, Math.floor(this.viewW / 4));
-    this.lightCanvas.height = Math.max(90, Math.floor(this.viewH / 4));
+    // Resolution-scaled lightmap tuned by graphics quality preset
+    const div = GRAPHICS_QUALITY_PRESETS[this.graphicsQuality].lightmapScaleDivisor;
+    this.lightCanvas.width = Math.max(96, Math.floor(this.viewW / div));
+    this.lightCanvas.height = Math.max(72, Math.floor(this.viewH / div));
+    this.needsPausedRender = true;
+  }
+
+  public setGraphicsQuality(quality: GraphicsQuality): void {
+    if (this.graphicsQuality === quality) return;
+    this.graphicsQuality = quality;
+    const cap = GRAPHICS_QUALITY_PRESETS[quality].maxActiveParticles;
+    for (let i = cap; i < PARTICLE_POOL_SIZE; i++) {
+      this.particles[i].active = false;
+    }
+    this.handleResize();
     this.needsPausedRender = true;
   }
 
@@ -562,59 +583,79 @@ export class StrangerThingsEngine {
     for (let r = 0; r < h; r++) {
       for (let col = 0; col < w; col++) {
         const tile = tiles[r][col];
-        const variant = (col * 7 + r * 13 + col * r * 3) & 3;
+        const variant = (col * 5 + r * 11 + ((col * r) >> 1)) & 3;
         const isFrontWall = tile === 1 ? !isSolidTile(r + 1, col) : true;
         const tileImg = getBiomeTileCanvas(this.map.biome, tile, variant, isFrontWall);
         tctx.drawImage(tileImg, col * ts, r * ts);
       }
     }
 
-    // Pass 2: Context-aware curbs, realistic 1986 yellow road markings, & soft wall/tree AO shadows
+    // Pass 2: Roof parapets, plaza curbs, crosswalks, road lines, & wall/tree AO shadows
+    const biomePalette = BIOME_PALETTES[this.map.id];
     for (let r = 0; r < h; r++) {
       for (let col = 0; col < w; col++) {
         const tile = tiles[r][col];
         const x = col * ts;
         const y = r * ts;
 
+        // Crisp architectural roof parapet trim around building roof blocks
+        if (tile === 1 && isSolidTile(r + 1, col)) {
+          tctx.fillStyle = biomePalette.wallParapet;
+          if (getTile(r - 1, col) !== 1) tctx.fillRect(x, y, ts, 4);
+          if (getTile(r, col - 1) !== 1) tctx.fillRect(x, y, 4, ts);
+          if (getTile(r, col + 1) !== 1) tctx.fillRect(x + ts - 4, y, 4, ts);
+          tctx.fillStyle = '#0b0812';
+          if (getTile(r - 1, col) !== 1) tctx.fillRect(x, y, ts, 2);
+          if (getTile(r, col - 1) !== 1) tctx.fillRect(x, y, 2, ts);
+          if (getTile(r, col + 1) !== 1) tctx.fillRect(x + ts - 2, y, 2, ts);
+        }
+
         // Ambient occlusion drop shadow cast south & east from walls/trees onto walkable floors
         if (!isSolidTile(r, col)) {
           if (isSolidTile(r - 1, col)) {
             const grad = tctx.createLinearGradient(x, y, x, y + 18);
-            grad.addColorStop(0, 'rgba(4, 4, 10, 0.56)');
-            grad.addColorStop(1, 'rgba(4, 4, 10, 0)');
+            grad.addColorStop(0, 'rgba(6, 5, 14, 0.52)');
+            grad.addColorStop(1, 'rgba(6, 5, 14, 0)');
             tctx.fillStyle = grad;
             tctx.fillRect(x, y, ts, 18);
           }
           if (isSolidTile(r, col - 1)) {
             const grad = tctx.createLinearGradient(x, y, x + 12, y);
-            grad.addColorStop(0, 'rgba(4, 4, 10, 0.36)');
-            grad.addColorStop(1, 'rgba(4, 4, 10, 0)');
+            grad.addColorStop(0, 'rgba(6, 5, 14, 0.34)');
+            grad.addColorStop(1, 'rgba(6, 5, 14, 0)');
             tctx.fillStyle = grad;
             tctx.fillRect(x, y, 12, ts);
           }
         }
 
-        // Realistic asphalt curbs & center road dashes (only along true road centerlines!)
+        // Plaza cobblestone edge bevel where plaza meets asphalt or grass
+        if (tile === 11 && this.map.biome !== 'upside_down') {
+          tctx.fillStyle = '#687394';
+          if (getTile(r - 1, col) !== 11) tctx.fillRect(x, y, ts, 3);
+          if (getTile(r, col - 1) !== 11) tctx.fillRect(x, y, 3, ts);
+          tctx.fillStyle = '#191d2b';
+          if (getTile(r + 1, col) !== 11) tctx.fillRect(x, y + ts - 3, ts, 3);
+          if (getTile(r, col + 1) !== 11) tctx.fillRect(x + ts - 3, y, 3, ts);
+        }
+
+        // Realistic asphalt curbs & center road dashes
         if (tile === 0) {
           const upAsph = getTile(r - 1, col) === 0;
           const downAsph = getTile(r + 1, col) === 0;
           const leftAsph = getTile(r, col - 1) === 0;
           const rightAsph = getTile(r, col + 1) === 0;
 
-          // Concrete curb trim where road meets non-asphalt
-          tctx.fillStyle = '#4f566e';
+          tctx.fillStyle = '#5c6682';
           if (!upAsph) tctx.fillRect(x, y, ts, 4);
           if (!downAsph) tctx.fillRect(x, y + ts - 4, ts, 4);
           if (!leftAsph) tctx.fillRect(x, y, 4, ts);
           if (!rightAsph) tctx.fillRect(x + ts - 4, y, 4, ts);
 
-          // Horizontal lane dash only on center row of a horizontal road
           if (leftAsph && rightAsph && upAsph && downAsph && r % 2 === 0 && col % 2 === 0) {
-            tctx.fillStyle = 'rgba(217, 173, 54, 0.78)';
+            tctx.fillStyle = 'rgba(234, 179, 8, 0.8)';
             tctx.fillRect(x + 8, y + ts / 2 - 2, 26, 4);
           } else if (upAsph && downAsph && !leftAsph && rightAsph && r % 2 === 1) {
-            // Vertical lane edge guide
-            tctx.fillStyle = 'rgba(217, 173, 54, 0.65)';
+            tctx.fillStyle = 'rgba(234, 179, 8, 0.68)';
             tctx.fillRect(x + ts - 3, y + 10, 3, 24);
           }
         }
@@ -639,11 +680,29 @@ export class StrangerThingsEngine {
     };
 
     if (this.map.id === 'hawkins') {
-      // Striped 1986 storefront awnings under Hawkins landmarks
+      // Crosswalk zebra stripes framing Hawkins Plaza
+      tctx.fillStyle = 'rgba(226, 232, 240, 0.42)';
+      for (let s = 0; s < 5; s++) {
+        tctx.fillRect(14 * ts + 8 + s * 52, 7.2 * ts, 24, 10);
+        tctx.fillRect(14 * ts + 8 + s * 52, 18.2 * ts, 24, 10);
+      }
+
+      // Subtle neon puddle reflections spilled onto wet curbs beneath storefronts
+      const neonSpills = [
+        { x: 5.5 * ts, y: 8.15 * ts, w: 4 * ts, h: 34, color: 'rgba(56, 189, 248, 0.16)' },
+        { x: 24.5 * ts, y: 8.15 * ts, w: 4 * ts, h: 34, color: 'rgba(244, 114, 182, 0.17)' },
+        { x: 5 * ts, y: 22.12 * ts, w: 4 * ts, h: 30, color: 'rgba(251, 191, 36, 0.16)' },
+      ];
+      for (const sp of neonSpills) {
+        tctx.fillStyle = sp.color;
+        tctx.fillRect(sp.x, sp.y, sp.w, sp.h);
+      }
+
+      // Striped 1986 storefront awnings under Hawkins landmarks (aligned to south facades)
       const awnings: Array<{ x: number; y: number; w: number; col1: string; col2: string }> = [
-        { x: 5.5 * ts, y: 8 * ts, w: 4 * ts, col1: '#0369a1', col2: '#e0f2fe' },
-        { x: 24.5 * ts, y: 8 * ts, w: 4 * ts, col1: '#be185d', col2: '#fce7f3' },
-        { x: 5 * ts, y: 18 * ts, w: 4 * ts, col1: '#b45309', col2: '#fef3c7' },
+        { x: 5.5 * ts, y: 8 * ts, w: 4 * ts, col1: '#0284c7', col2: '#e0f2fe' },
+        { x: 24.5 * ts, y: 8 * ts, w: 4 * ts, col1: '#db2777', col2: '#fce7f3' },
+        { x: 5 * ts, y: 22 * ts, w: 4 * ts, col1: '#d97706', col2: '#fef3c7' },
       ];
       for (const aw of awnings) {
         for (let sx = 0; sx < aw.w; sx += 12) {
@@ -654,11 +713,23 @@ export class StrangerThingsEngine {
         tctx.fillRect(aw.x, aw.y + 7, aw.w, 6);
       }
 
-      // Parked 1986 retro cars along outer street curbs (visual ground detail)
+      // Hawkins Plaza park benches flanking the central square
+      for (const [bx, by] of [
+        [12.4 * ts, 9.4 * ts],
+        [21.6 * ts, 15.8 * ts],
+        [12.4 * ts, 15.8 * ts],
+      ]) {
+        if (isClearForProp(bx, by, 58)) {
+          drawBakedSceneryProp(tctx, 'hawkins_bench', bx, by);
+        }
+      }
+
+      // Parked 1986 retro cars along north and south street curbs (clear of roofs)
       const carSpots: Array<{ cx: number; cy: number; color: string }> = [
-        { cx: 6.5 * ts, cy: 9.4 * ts, color: '#7f1d1d' },
-        { cx: 27.5 * ts, cy: 9.4 * ts, color: '#1e3a5f' },
-        { cx: 25.5 * ts, cy: 18.4 * ts, color: '#3f5234' },
+        { cx: 6.5 * ts, cy: 9.35 * ts, color: '#991b1b' },
+        { cx: 27.5 * ts, cy: 9.35 * ts, color: '#1d4ed8' },
+        { cx: 6.8 * ts, cy: 15.8 * ts, color: '#b45309' },
+        { cx: 26.5 * ts, cy: 15.8 * ts, color: '#3f6212' },
       ];
       for (const car of carSpots) {
         if (isClearForProp(car.cx, car.cy, 62)) {
@@ -670,6 +741,18 @@ export class StrangerThingsEngine {
       for (const light of this.map.lights) {
         if (light.color === '#fbbf24' && isClearForProp(light.x, light.y, 44)) {
           drawBakedSceneryProp(tctx, 'streetlamp', light.x, light.y);
+        }
+      }
+    } else if (this.map.biome === 'school') {
+      // Classroom desks in counselor & archive wings
+      for (const [dx, dy] of [
+        [4.5 * ts, 6.2 * ts],
+        [8.5 * ts, 6.2 * ts],
+        [25.2 * ts, 6.4 * ts],
+        [29.2 * ts, 6.4 * ts],
+      ]) {
+        if (isClearForProp(dx, dy, 58)) {
+          drawBakedSceneryProp(tctx, 'school_desk', dx, dy);
         }
       }
     } else if (this.map.biome === 'cemetery') {
@@ -684,6 +767,7 @@ export class StrangerThingsEngine {
           }
         }
       }
+      drawBakedSceneryProp(tctx, 'rift_crack', 17 * ts, 20.6 * ts);
     } else if (this.map.biome === 'creel_house') {
       const spots = [
         [6.5 * ts, 5.5 * ts],
@@ -715,14 +799,66 @@ export class StrangerThingsEngine {
             const wx = col * ts + ts / 2;
             const wy = r * ts + ts / 2;
             if (isClearForProp(wx, wy, 64)) {
-              drawBakedSceneryProp(tctx, 'vine_cluster', wx, wy);
+              drawBakedSceneryProp(
+                tctx,
+                (r + col) % 2 === 0 ? 'vine_cluster' : 'rift_crack',
+                wx,
+                wy
+              );
             }
           }
         }
       }
+      if (this.map.biome === 'upside_down') {
+        // Etched crimson Creel Clock sigil inside the central Upside Down sanctum
+        tctx.save();
+        tctx.translate(17 * ts, 12 * ts);
+        tctx.strokeStyle = 'rgba(225, 29, 72, 0.32)';
+        tctx.lineWidth = 4;
+        tctx.beginPath();
+        tctx.arc(0, 0, 4.2 * ts, 0, Math.PI * 2);
+        tctx.stroke();
+        tctx.lineWidth = 2;
+        tctx.beginPath();
+        tctx.arc(0, 0, 3.2 * ts, 0, Math.PI * 2);
+        tctx.stroke();
+        for (let k = 0; k < 12; k++) {
+          const a = (k / 12) * Math.PI * 2;
+          tctx.beginPath();
+          tctx.moveTo(Math.cos(a) * 3.2 * ts, Math.sin(a) * 3.2 * ts);
+          tctx.lineTo(Math.cos(a) * 4.2 * ts, Math.sin(a) * 4.2 * ts);
+          tctx.stroke();
+        }
+        tctx.restore();
+      }
     }
 
     this.mapTerrainCanvas = c;
+
+    // Pass 4: Bake crisp 1px-per-tile navigable minimap silhouette image
+    const mc = document.createElement('canvas');
+    mc.width = w;
+    mc.height = h;
+    const mctx = mc.getContext('2d')!;
+    mctx.imageSmoothingEnabled = false;
+    for (let r = 0; r < h; r++) {
+      for (let col = 0; col < w; col++) {
+        const t = tiles[r][col];
+        if (t === 1 || t === 3 || t === 8) {
+          mctx.fillStyle = biomePalette.minimapWall;
+        } else if (t === 6) {
+          mctx.fillStyle = biomePalette.minimapWater;
+        } else if (t === 7) {
+          mctx.fillStyle = this.map.isUpsideDown ? biomePalette.minimapFloor : biomePalette.minimapRift;
+        } else if (t === 0 || t === 9 || t === 10 || t === 11) {
+          mctx.fillStyle = biomePalette.minimapRoad;
+        } else {
+          mctx.fillStyle = biomePalette.minimapFloor;
+        }
+        mctx.fillRect(col, r, 1, 1);
+      }
+    }
+    this.minimapTerrainUrl = mc.toDataURL();
   }
 
   private spawnEnemy(
@@ -945,8 +1081,9 @@ export class StrangerThingsEngine {
     this.updateParticles(dt);
     this.updateFloatingTexts(dt);
 
-    // Ambient Upside Down spores / Hawkins mist motes
-    if (Math.random() < (this.map.isUpsideDown ? 0.55 : 0.22)) {
+    // Ambient Upside Down spores / Hawkins mist motes scaled by graphics quality preset
+    const qPreset = GRAPHICS_QUALITY_PRESETS[this.graphicsQuality];
+    if (Math.random() < (this.map.isUpsideDown ? 0.52 : 0.2) * qPreset.ambientMoteRateMultiplier) {
       this.spawnAmbientMote();
     }
 
@@ -2095,9 +2232,11 @@ export class StrangerThingsEngine {
     speed: number,
     additive = false
   ): void {
-    for (let i = 0; i < count; i++) {
-      const p = this.particles[this.particleCursor];
-      this.particleCursor = (this.particleCursor + 1) % PARTICLE_POOL_SIZE;
+    const cap = GRAPHICS_QUALITY_PRESETS[this.graphicsQuality].maxActiveParticles;
+    const scaledCount = this.graphicsQuality === 'low' ? Math.max(2, Math.ceil(count * 0.5)) : count;
+    for (let i = 0; i < scaledCount; i++) {
+      const p = this.particles[this.particleCursor % cap];
+      this.particleCursor = (this.particleCursor + 1) % cap;
       const a = Math.random() * Math.PI * 2;
       const spd = (0.35 + Math.random() * 0.75) * speed;
       p.active = true;
@@ -2116,8 +2255,9 @@ export class StrangerThingsEngine {
   }
 
   private spawnAmbientMote(): void {
-    const p = this.particles[this.particleCursor];
-    this.particleCursor = (this.particleCursor + 1) % PARTICLE_POOL_SIZE;
+    const cap = GRAPHICS_QUALITY_PRESETS[this.graphicsQuality].maxActiveParticles;
+    const p = this.particles[this.particleCursor % cap];
+    this.particleCursor = (this.particleCursor + 1) % cap;
     p.active = true;
     p.x = this.camX + Math.random() * this.viewW;
     p.y = this.camY + Math.random() * this.viewH;
@@ -2241,6 +2381,7 @@ export class StrangerThingsEngine {
       minimap: {
         width: this.map.width,
         height: this.map.height,
+        terrainUrl: this.minimapTerrainUrl,
         playerTx: p.x / this.map.tileSize,
         playerTy: p.y / this.map.tileSize,
         enemies: this.enemies
@@ -2300,9 +2441,9 @@ export class StrangerThingsEngine {
 
     // 2. Render 1986 Neon Landmark Signs in Hawkins
     if (this.map.id === 'hawkins') {
-      this.renderNeonSign(ctx, 7.5 * ts, 7.6 * ts, 'FAMILY VIDEO', '#38bdf8', '#0ea5e9');
-      this.renderNeonSign(ctx, 26.5 * ts, 7.6 * ts, 'PALACE ARCADE', '#f472b6', '#ec4899');
-      this.renderNeonSign(ctx, 7 * ts, 17.6 * ts, 'HAWKINS POST', '#fbbf24', '#f59e0b');
+      this.renderNeonSign(ctx, 7.5 * ts, 7.18 * ts, 'FAMILY VIDEO', '#38bdf8', '#0ea5e9');
+      this.renderNeonSign(ctx, 26.5 * ts, 7.18 * ts, 'PALACE ARCADE', '#f472b6', '#ec4899');
+      this.renderNeonSign(ctx, 7 * ts, 21.18 * ts, 'HAWKINS POST', '#fbbf24', '#f59e0b');
     }
 
     // 3. Render Portals & Directional Floor Glows
@@ -2386,25 +2527,45 @@ export class StrangerThingsEngine {
       draw: () => {
         // Protective Shield Ring (Steve special)
         if (this.player.shieldTimer > 0) {
-          ctx.strokeStyle = 'rgba(251, 191, 36, 0.75)';
+          ctx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
           ctx.lineWidth = 2.5;
           ctx.beginPath();
           ctx.arc(this.player.x, this.player.y - 4, 24 + Math.sin(this.worldTime * 8) * 2, 0, Math.PI * 2);
           ctx.stroke();
         }
-        // Melee swing slash VFX
+        // Max's Cassette Speed Boost Ring
+        if (this.player.buffSpeedTimer > 0) {
+          ctx.strokeStyle = 'rgba(251, 113, 133, 0.72)';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.arc(this.player.x, this.player.y + 8, 18, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        // Melee swing slash VFX with bright inner highlight arc
         if (this.meleeSwingArc) {
           const prog = 1 - this.meleeSwingArc.timer / this.meleeSwingArc.maxTimer;
           ctx.save();
           ctx.translate(this.player.x, this.player.y - 4);
           ctx.strokeStyle = this.meleeSwingArc.color;
           ctx.globalAlpha = 1 - prog;
-          ctx.lineWidth = 7 * (1 - prog * 0.5);
+          ctx.lineWidth = 8 * (1 - prog * 0.45);
           ctx.beginPath();
-          ctx.arc(0, 0, this.meleeSwingArc.radius * 0.75, this.meleeSwingArc.angle - 1.0, this.meleeSwingArc.angle + 1.0);
+          ctx.arc(0, 0, this.meleeSwingArc.radius * 0.75, this.meleeSwingArc.angle - 1.05, this.meleeSwingArc.angle + 1.05);
+          ctx.stroke();
+          ctx.strokeStyle = '#fef3c7';
+          ctx.lineWidth = 2.5 * (1 - prog * 0.5);
+          ctx.beginPath();
+          ctx.arc(0, 0, this.meleeSwingArc.radius * 0.8, this.meleeSwingArc.angle - 0.85, this.meleeSwingArc.angle + 0.85);
           ctx.stroke();
           ctx.restore();
         }
+        // Crisp invulnerability blink after hit / dodge roll
+        const blinkAlpha =
+          this.player.invulnTimer > 0 && Math.floor(this.worldTime * 22) % 2 === 0 ? 0.6 : 1;
+        ctx.save();
+        ctx.globalAlpha = blinkAlpha;
         drawCharacterSprite(
           ctx,
           this.save.activeCharacter,
@@ -2417,6 +2578,7 @@ export class StrangerThingsEngine {
           this.player.scaleX,
           this.player.scaleY
         );
+        ctx.restore();
       },
     });
 
@@ -2568,34 +2730,73 @@ export class StrangerThingsEngine {
 
   private renderPortalMarker(ctx: CanvasRenderingContext2D, portal: MapPortal): void {
     const locked = Boolean(portal.requiredFlag && !this.save.flags[portal.requiredFlag]);
-    const color = locked ? '#ef4444' : portal.targetMap === 'upside_down' ? '#f43f5e' : '#38bdf8';
-    const pulse = 0.55 + Math.sin(this.worldTime * 4) * 0.25;
+    const isRift = portal.targetMap === 'upside_down' || this.map.isUpsideDown;
+    const color = locked ? '#ef4444' : isRift ? '#f43f5e' : '#38bdf8';
+    const pulse = 0.6 + Math.sin(this.worldTime * 4) * 0.25;
+    const qPreset = GRAPHICS_QUALITY_PRESETS[this.graphicsQuality];
 
     ctx.save();
-    ctx.fillStyle = color + '33';
-    ctx.fillRect(
-      Math.round(portal.x - portal.width / 2),
-      Math.round(portal.y - portal.height / 2),
-      Math.round(portal.width),
-      Math.round(portal.height)
-    );
-    ctx.strokeStyle = color;
-    ctx.globalAlpha = pulse;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(
-      Math.round(portal.x - portal.width / 2 + 2),
-      Math.round(portal.y - portal.height / 2 + 2),
-      Math.round(portal.width - 4),
-      Math.round(portal.height - 4)
-    );
+    if (isRift) {
+      // Swirling crimson dimensional rift vortex
+      const rx = Math.min(portal.width, portal.height) * 0.44;
+      ctx.fillStyle = locked ? 'rgba(127, 29, 29, 0.36)' : 'rgba(159, 18, 57, 0.42)';
+      ctx.beginPath();
+      ctx.ellipse(portal.x, portal.y, portal.width * 0.46, portal.height * 0.46, 0, 0, Math.PI * 2);
+      ctx.fill();
+      if (qPreset.enablePortalVortexRings) {
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = pulse;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(
+          portal.x,
+          portal.y,
+          rx * (0.78 + Math.sin(this.worldTime * 5) * 0.12),
+          this.worldTime * 1.8,
+          this.worldTime * 1.8 + Math.PI * 1.4
+        );
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#090307';
+      ctx.beginPath();
+      ctx.ellipse(portal.x, portal.y, rx * 0.48, rx * 0.32, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fda4af';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    } else {
+      // Clean street/doorway transition threshold with animated directional chevron
+      ctx.fillStyle = color + '28';
+      ctx.fillRect(
+        Math.round(portal.x - portal.width / 2),
+        Math.round(portal.y - portal.height / 2),
+        Math.round(portal.width),
+        Math.round(portal.height)
+      );
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = pulse;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(
+        Math.round(portal.x - portal.width / 2 + 2),
+        Math.round(portal.y - portal.height / 2 + 2),
+        Math.round(portal.width - 4),
+        Math.round(portal.height - 4)
+      );
+    }
 
-    ctx.globalAlpha = 0.95;
+    // High-contrast label pill above/inside portal
+    ctx.globalAlpha = 0.96;
     ctx.font = '600 10px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#07070c';
-    ctx.fillText(portal.label, Math.round(portal.x) + 1, Math.round(portal.y) + 5);
-    ctx.fillStyle = locked ? '#fca5a5' : '#e0f2fe';
-    ctx.fillText(portal.label, Math.round(portal.x), Math.round(portal.y) + 4);
+    const text = locked ? `🔒 ${portal.label}` : portal.label;
+    const tw = ctx.measureText(text).width + 12;
+    ctx.fillStyle = 'rgba(9, 8, 16, 0.86)';
+    ctx.fillRect(Math.round(portal.x - tw / 2), Math.round(portal.y - 9), Math.round(tw), 18);
+    ctx.strokeStyle = locked ? 'rgba(239, 68, 68, 0.7)' : color + '99';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(Math.round(portal.x - tw / 2), Math.round(portal.y - 9), Math.round(tw), 18);
+    ctx.fillStyle = locked ? '#fecaca' : isRift ? '#ffe4e6' : '#e0f2fe';
+    ctx.fillText(text, Math.round(portal.x), Math.round(portal.y + 4));
     ctx.restore();
   }
 
@@ -2603,20 +2804,32 @@ export class StrangerThingsEngine {
     ctx.save();
     if (h.warningTimer > 0) {
       const progress = 1 - Math.min(1, h.warningTimer / 0.75);
+      // Outer danger boundary
       ctx.strokeStyle = h.color;
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.2;
       ctx.setLineDash([6, 4]);
       ctx.beginPath();
       ctx.arc(h.x, h.y, h.maxRadius, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      ctx.fillStyle = h.color + '28';
+      // Expanding fill telegraph showing exact detonation moment
+      ctx.fillStyle = h.color + '30';
       ctx.beginPath();
       ctx.arc(h.x, h.y, h.maxRadius * progress, 0, Math.PI * 2);
       ctx.fill();
+
+      // Center warning reticle
+      ctx.strokeStyle = '#ffe4e6';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(h.x - 8, h.y);
+      ctx.lineTo(h.x + 8, h.y);
+      ctx.moveTo(h.x, h.y - 8);
+      ctx.lineTo(h.x, h.y + 8);
+      ctx.stroke();
     } else {
-      ctx.fillStyle = h.color + '55';
+      ctx.fillStyle = h.color + '5c';
       ctx.beginPath();
       ctx.arc(h.x, h.y, h.maxRadius, 0, Math.PI * 2);
       ctx.fill();
@@ -2630,17 +2843,35 @@ export class StrangerThingsEngine {
   }
 
   private renderEnemyTelegraph(ctx: CanvasRenderingContext2D, e: EnemyRuntime): void {
+    const progress = 1 - Math.max(0, Math.min(1, e.stateTimer / Math.max(0.05, e.windupDuration)));
     ctx.save();
-    ctx.strokeStyle = 'rgba(244, 63, 94, 0.78)';
+    // Rising crimson danger charge ring under the winding-up enemy
+    ctx.fillStyle = 'rgba(225, 29, 72, 0.24)';
+    ctx.beginPath();
+    ctx.arc(e.x, e.y + 4, (e.radius + 14) * progress, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#fb7185';
     ctx.lineWidth = 2;
-    ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    ctx.arc(e.x, e.y + 4, e.radius + 14, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
+    ctx.stroke();
+
+    // Directional strike corridor & target impact reticle
+    ctx.strokeStyle = 'rgba(244, 63, 94, 0.82)';
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([6, 4]);
     ctx.beginPath();
     ctx.moveTo(e.x, e.y);
     ctx.lineTo(e.targetX, e.targetY);
     ctx.stroke();
     ctx.setLineDash([]);
+
+    ctx.fillStyle = 'rgba(244, 63, 94, 0.2)';
     ctx.beginPath();
-    ctx.arc(e.targetX, e.targetY, 14, 0, Math.PI * 2);
+    ctx.arc(e.targetX, e.targetY, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#fda4af';
+    ctx.lineWidth = 2;
     ctx.stroke();
     ctx.restore();
   }
@@ -2651,15 +2882,17 @@ export class StrangerThingsEngine {
     const lh = this.lightCanvas.height;
     const sx = lw / this.viewW;
     const sy = lh / this.viewH;
+    const palette = BIOME_PALETTES[this.map.id];
+    const qPreset = GRAPHICS_QUALITY_PRESETS[this.graphicsQuality];
 
-    // Fill darkness ambient tint on 1/4-res lightmap
+    // Fill balanced ambient darkness from the visual bible (readable yet dramatic)
     lctx.globalCompositeOperation = 'source-over';
     lctx.clearRect(0, 0, lw, lh);
-    lctx.fillStyle = this.map.ambientTint;
-    lctx.globalAlpha = this.map.ambientDarkness;
+    lctx.fillStyle = palette.ambientTint;
+    lctx.globalAlpha = palette.ambientDarkness;
     lctx.fillRect(0, 0, lw, lh);
 
-    // Punch light pools with pre-cached 64x64 radial cutout sprite (zero per-frame gradient allocation!)
+    // Punch warm/neon light pools with cached radial cutout sprite
     lctx.globalCompositeOperation = 'destination-out';
     const cutoutSprite = this.getGlowSprite('cutout');
 
@@ -2672,20 +2905,20 @@ export class StrangerThingsEngine {
       lctx.drawImage(cutoutSprite, lx - lr, ly - lr, lr * 2, lr * 2);
     };
 
-    // Player flashlight halo + forward beam
-    punchLight(this.player.x, this.player.y - 6, 220, 0.96);
+    // Player flashlight halo + directional beam
+    punchLight(this.player.x, this.player.y - 6, 250, 0.96);
     punchLight(
-      this.player.x + Math.cos(this.player.aimAngle) * 85,
-      this.player.y + Math.sin(this.player.aimAngle) * 85,
-      145,
-      0.72
+      this.player.x + Math.cos(this.player.aimAngle) * 90,
+      this.player.y + Math.sin(this.player.aimAngle) * 90,
+      165,
+      0.78
     );
 
     for (const light of this.map.lights) {
       const flick = light.flicker
-        ? 0.86 + Math.sin(this.worldTime * 11 + light.x) * 0.14
+        ? 0.88 + Math.sin(this.worldTime * 11 + light.x) * 0.12
         : 1;
-      punchLight(light.x, light.y, light.radius * flick, light.intensity);
+      punchLight(light.x, light.y, light.radius * 1.12 * flick, light.intensity);
     }
     lctx.globalAlpha = 1;
 
@@ -2694,30 +2927,33 @@ export class StrangerThingsEngine {
     this.ctx.imageSmoothingEnabled = false;
     this.ctx.drawImage(this.lightCanvas, 0, 0, this.viewW, this.viewH);
 
-    // Subtle colored neon / crimson glow bloom using cached glow sprites (standard alpha composite)
-    for (const light of this.map.lights) {
-      const sxPos = light.x - ox;
-      const syPos = light.y - oy;
-      const r = light.radius * 0.72;
-      if (sxPos + r < 0 || syPos + r < 0 || sxPos - r > this.viewW || syPos - r > this.viewH) {
-        continue;
+    // Colored neon / crimson light bloom (enabled in High quality)
+    if (qPreset.enableBloomPass) {
+      for (const light of this.map.lights) {
+        const sxPos = light.x - ox;
+        const syPos = light.y - oy;
+        const r = light.radius * 0.78;
+        if (sxPos + r < 0 || syPos + r < 0 || sxPos - r > this.viewW || syPos - r > this.viewH) {
+          continue;
+        }
+        const flick = light.flicker ? 0.82 + Math.sin(this.worldTime * 13 + light.y) * 0.18 : 1;
+        const glowSprite = this.getGlowSprite(light.color);
+        this.ctx.globalAlpha = flick * 0.88;
+        this.ctx.drawImage(glowSprite, sxPos - r, syPos - r, r * 2, r * 2);
       }
-      const flick = light.flicker ? 0.8 + Math.sin(this.worldTime * 13 + light.y) * 0.2 : 1;
-      const glowSprite = this.getGlowSprite(light.color);
-      this.ctx.globalAlpha = flick * 0.85;
-      this.ctx.drawImage(glowSprite, sxPos - r, syPos - r, r * 2, r * 2);
     }
 
-    // Subtle animated nocturnal rain streaks in outdoor Hawkins/Forest/Cemetery biomes
+    // Nocturnal rain streaks in outdoor Normal-world biomes (enabled in High quality)
     if (
-      this.map.biome === 'hawkins' ||
-      this.map.biome === 'forest' ||
-      this.map.biome === 'cemetery'
+      qPreset.enableWeatherStreaks &&
+      (this.map.biome === 'hawkins' ||
+        this.map.biome === 'forest' ||
+        this.map.biome === 'cemetery')
     ) {
-      this.ctx.strokeStyle = 'rgba(186, 230, 253, 0.16)';
+      this.ctx.strokeStyle = 'rgba(186, 230, 253, 0.15)';
       this.ctx.lineWidth = 1;
       this.ctx.beginPath();
-      const dropCount = 34;
+      const dropCount = 30;
       for (let i = 0; i < dropCount; i++) {
         const rx = ((i * 97 + this.worldTime * 110) % (this.viewW + 80)) - 40;
         const ry = ((i * 151 + this.worldTime * 540) % (this.viewH + 60)) - 30;
@@ -2727,19 +2963,21 @@ export class StrangerThingsEngine {
       this.ctx.stroke();
     }
 
-    // Layered drifting volumetric fog wisps
-    this.ctx.globalAlpha = this.map.fogDensity * 0.14;
-    this.ctx.fillStyle = this.map.fogColor;
+    // Layered atmospheric tint + drifting fog wisps (wisps skipped in Low quality)
+    this.ctx.globalAlpha = palette.fogDensity * 0.13;
+    this.ctx.fillStyle = palette.fogColor;
     this.ctx.fillRect(0, 0, this.viewW, this.viewH);
 
-    const fogSprite = this.getGlowSprite(
-      this.map.biome === 'upside_down' ? '#9f1239' : '#64748b'
-    );
-    this.ctx.globalAlpha = this.map.fogDensity * 0.24;
-    for (let i = 0; i < 4; i++) {
-      const fx = ((i * 390 + this.worldTime * (14 + i * 3)) % (this.viewW + 460)) - 230;
-      const fy = ((i * 210 + Math.sin(this.worldTime * 0.4 + i) * 36) % this.viewH);
-      this.ctx.drawImage(fogSprite, fx - 180, fy - 95, 360, 190);
+    if (qPreset.enableFogWisps) {
+      const fogSprite = this.getGlowSprite(
+        this.map.isUpsideDown ? '#9f1239' : '#64748b'
+      );
+      this.ctx.globalAlpha = palette.fogDensity * 0.22;
+      for (let i = 0; i < 4; i++) {
+        const fx = ((i * 390 + this.worldTime * (14 + i * 3)) % (this.viewW + 460)) - 230;
+        const fy = (i * 210 + Math.sin(this.worldTime * 0.4 + i) * 36) % this.viewH;
+        this.ctx.drawImage(fogSprite, fx - 180, fy - 95, 360, 190);
+      }
     }
 
     this.ctx.restore();

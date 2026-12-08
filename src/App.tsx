@@ -41,6 +41,12 @@ import type {
   RunSummarySnapshot,
   SaveGameData,
 } from './game/types';
+import {
+  GRAPHICS_QUALITY_PRESETS,
+  type GraphicsQuality,
+  loadGraphicsQualityPreference,
+  saveGraphicsQualityPreference,
+} from './game/visualBible';
 
 type ActiveOverlay =
   | null
@@ -106,6 +112,9 @@ export default function App() {
     null
   );
   const [muted, setMuted] = useState<boolean>(false);
+  const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>(() =>
+    loadGraphicsQualityPreference()
+  );
   const [runSummary, setRunSummary] = useState<RunSummarySnapshot | null>(null);
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
   const [showUpdateModal, setShowUpdateModal] = useState<boolean>(false);
@@ -665,6 +674,19 @@ export default function App() {
     engineRef.current?.setTitleMode(true);
   }, []);
 
+  const handleToggleGraphicsQuality = useCallback(() => {
+    setGraphicsQuality((prev) => {
+      const next: GraphicsQuality = prev === 'high' ? 'low' : 'high';
+      saveGraphicsQualityPreference(next);
+      engineRef.current?.setGraphicsQuality(next);
+      showNotice(
+        `Qualidade gráfica ajustada para ${GRAPHICS_QUALITY_PRESETS[next].label}.`,
+        'info'
+      );
+      return next;
+    });
+  }, [showNotice]);
+
   const handleCheckUpdates = useCallback(async () => {
     if (availableUpdate) {
       setShowUpdateModal(true);
@@ -803,9 +825,11 @@ export default function App() {
         <PauseModal
           save={engineRef.current?.getSaveSnapshot() || saveData}
           appVersion={appVersion}
+          graphicsQuality={graphicsQuality}
           checkingUpdate={checkingUpdate}
           updateFeedback={updateFeedback}
           hasAvailableUpdate={Boolean(availableUpdate)}
+          onToggleGraphicsQuality={handleToggleGraphicsQuality}
           onCheckUpdates={handleCheckUpdates}
           onResume={() => {
             engineRef.current?.setPaused(false);

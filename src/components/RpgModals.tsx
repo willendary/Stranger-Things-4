@@ -5,6 +5,7 @@ import { getPortraitDataUrl } from '../game/pixelArt';
 import { computeCharacterStats } from '../game/rules';
 import { buildQuests, LORE_DOCUMENTS } from '../game/story';
 import type { CharacterId, MapId, RunSummarySnapshot, SaveGameData } from '../game/types';
+import { GRAPHICS_QUALITY_PRESETS, type GraphicsQuality } from '../game/visualBible';
 
 /* -------------------------------------------------------------------------- */
 /* 1. CHARACTERS & SKILL TREE MODAL                                           */
@@ -557,9 +558,11 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 interface PauseModalProps {
   save: SaveGameData;
   appVersion: string;
+  graphicsQuality: GraphicsQuality;
   checkingUpdate: boolean;
   updateFeedback: string | null;
   hasAvailableUpdate: boolean;
+  onToggleGraphicsQuality: () => void;
   onCheckUpdates: () => void;
   onResume: () => void;
   onExportJson: () => void;
@@ -571,9 +574,11 @@ interface PauseModalProps {
 export const PauseModal: React.FC<PauseModalProps> = ({
   save,
   appVersion,
+  graphicsQuality,
   checkingUpdate,
   updateFeedback,
   hasAvailableUpdate,
+  onToggleGraphicsQuality,
   onCheckUpdates,
   onResume,
   onExportJson,
@@ -582,6 +587,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   onReturnTitle,
 }) => {
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const qualityPreset = GRAPHICS_QUALITY_PRESETS[graphicsQuality];
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -643,6 +649,26 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             className="min-h-[46px] w-full rounded-md bg-[#dc2626] hover:bg-[#b91c1c] text-white text-sm font-semibold"
           >
             Retomar Jogo
+          </button>
+          <button
+            type="button"
+            onClick={onToggleGraphicsQuality}
+            aria-label={`Alternar qualidade gráfica (atual: ${qualityPreset.label})`}
+            className="min-h-[46px] w-full rounded-md border border-[#3a2c40] bg-[#17121f] hover:bg-[#221b2e] px-3.5 py-2 text-left transition-colors"
+          >
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[#f2ece4]">
+              <span>Qualidade Gráfica</span>
+              <span
+                className={`font-mono-num text-[11px] ${
+                  graphicsQuality === 'high' ? 'text-[#93c5fd]' : 'text-[#6ee7b7]'
+                }`}
+              >
+                {qualityPreset.label}
+              </span>
+            </div>
+            <div className="text-[10px] text-[#a99ba6] mt-0.5 leading-snug">
+              {qualityPreset.description}
+            </div>
           </button>
           <div className="grid grid-cols-2 gap-2.5">
             <button

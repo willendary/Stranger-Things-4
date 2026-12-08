@@ -309,6 +309,17 @@ export const GameHud: React.FC<GameHudProps> = ({
               className="w-[116px] h-[82px] block"
             >
               <rect width={hud.minimap.width} height={hud.minimap.height} fill="#12111d" />
+              {hud.minimap.terrainUrl && (
+                <image
+                  href={hud.minimap.terrainUrl}
+                  x="0"
+                  y="0"
+                  width={hud.minimap.width}
+                  height={hud.minimap.height}
+                  preserveAspectRatio="none"
+                  style={{ imageRendering: 'pixelated' }}
+                />
+              )}
               {hud.minimap.portals.map((p, idx) => (
                 <circle key={`pt-${idx}`} cx={p.tx} cy={p.ty} r="1.2" fill="#38bdf8" />
               ))}
