@@ -1,40 +1,274 @@
-// Original 1980s Analog Synthwave & Supernatural Horror Audio Engine (Web Audio API)
+// Cinematic 1980s Analog Synthwave & Supernatural Horror Audio Engine (Web Audio API)
+// Studio-grade procedural synthesis: stereo hall ConvolverNode reverb, warm tape delay,
+// Prophet-5/Juno detuned arpeggiators, lush polyphonic string/brass pads, Moog sub-bass,
+// 80s gated drums, nocturnal ambience, and multi-layered foley SFX.
 
 export type MusicMood = 'hawkins' | 'horror' | 'upside_down' | 'combat';
+
+interface ChordBar {
+  root: number;
+  chord: number[];
+  arp: number[];
+}
+
+// Original cinematic 1980s minor/dark-synth progressions (no copyrighted melodies)
+const MOOD_SCORES: Record<MusicMood, { bpm: number; bars: ChordBar[] }> = {
+  hawkins: {
+    bpm: 102,
+    bars: [
+      {
+        root: 65.41, // C2
+        chord: [130.81, 196.0, 246.94, 329.63], // Cmaj7
+        arp: [130.81, 164.81, 196.0, 246.94, 261.63, 246.94, 196.0, 164.81],
+      },
+      {
+        root: 55.0, // A1
+        chord: [110.0, 164.81, 220.0, 261.63], // Am7
+        arp: [110.0, 130.81, 164.81, 220.0, 246.94, 220.0, 164.81, 130.81],
+      },
+      {
+        root: 43.65, // F1
+        chord: [87.31, 130.81, 174.61, 220.0], // Fmaj7
+        arp: [130.81, 174.61, 220.0, 261.63, 220.0, 174.61, 164.81, 130.81],
+      },
+      {
+        root: 49.0, // G1
+        chord: [98.0, 146.83, 196.0, 246.94], // G6
+        arp: [146.83, 196.0, 246.94, 293.66, 246.94, 196.0, 164.81, 146.83],
+      },
+    ],
+  },
+  horror: {
+    bpm: 88,
+    bars: [
+      {
+        root: 55.0, // A1
+        chord: [110.0, 130.81, 164.81, 233.08], // Am(b9)
+        arp: [110.0, 130.81, 164.81, 155.56, 110.0, 123.47, 130.81, 110.0],
+      },
+      {
+        root: 43.65, // F1
+        chord: [87.31, 130.81, 164.81, 207.65], // Fmaj7(#5)
+        arp: [87.31, 130.81, 164.81, 174.61, 164.81, 130.81, 110.0, 87.31],
+      },
+      {
+        root: 46.25, // F#1
+        chord: [92.5, 130.81, 164.81, 220.0],
+        arp: [92.5, 110.0, 130.81, 164.81, 146.83, 130.81, 110.0, 92.5],
+      },
+      {
+        root: 41.2, // E1
+        chord: [82.41, 123.47, 155.56, 196.0], // E7(#9)
+        arp: [82.41, 110.0, 123.47, 155.56, 164.81, 155.56, 123.47, 110.0],
+      },
+    ],
+  },
+  upside_down: {
+    bpm: 76,
+    bars: [
+      {
+        root: 36.71, // D1
+        chord: [73.42, 103.83, 146.83, 174.61], // Dim/dark cluster
+        arp: [73.42, 87.31, 103.83, 110.0, 73.42, 82.41, 98.0, 73.42],
+      },
+      {
+        root: 34.65, // C#1
+        chord: [69.3, 103.83, 130.81, 164.81],
+        arp: [69.3, 82.41, 103.83, 98.0, 69.3, 77.78, 92.5, 69.3],
+      },
+      {
+        root: 41.2, // E1
+        chord: [82.41, 116.54, 155.56, 196.0],
+        arp: [82.41, 98.0, 116.54, 130.81, 98.0, 87.31, 82.41, 73.42],
+      },
+      {
+        root: 32.7, // C1
+        chord: [65.41, 98.0, 123.47, 155.56],
+        arp: [65.41, 77.78, 98.0, 116.54, 98.0, 77.78, 73.42, 65.41],
+      },
+    ],
+  },
+  combat: {
+    bpm: 124,
+    bars: [
+      {
+        root: 65.41, // C2
+        chord: [130.81, 155.56, 196.0, 261.63], // Cm
+        arp: [130.81, 130.81, 155.56, 196.0, 233.08, 196.0, 155.56, 196.0],
+      },
+      {
+        root: 51.91, // Ab1
+        chord: [103.83, 155.56, 196.0, 261.63], // Abmaj7
+        arp: [103.83, 130.81, 155.56, 207.65, 196.0, 155.56, 130.81, 155.56],
+      },
+      {
+        root: 58.27, // Bb1
+        chord: [116.54, 146.83, 174.61, 233.08], // Bb
+        arp: [116.54, 146.83, 174.61, 233.08, 220.0, 174.61, 146.83, 174.61],
+      },
+      {
+        root: 49.0, // G1
+        chord: [98.0, 146.83, 185.0, 233.08], // G7alt
+        arp: [98.0, 123.47, 146.83, 196.0, 233.08, 196.0, 146.83, 123.47],
+      },
+    ],
+  },
+};
+
+function createHallReverbImpulse(ctx: AudioContext, durationSec = 2.5, decay = 2.8): AudioBuffer {
+  const rate = ctx.sampleRate;
+  const length = Math.floor(rate * durationSec);
+  const buffer = ctx.createBuffer(2, length, rate);
+  for (let ch = 0; ch < 2; ch++) {
+    const data = buffer.getChannelData(ch);
+    let lp = 0;
+    for (let i = 0; i < length; i++) {
+      const t = i / length;
+      const env = Math.pow(1 - t, decay);
+      // Warm early reflections + damped dark hall tail
+      const white = Math.random() * 2 - 1;
+      lp = lp * 0.68 + white * 0.32;
+      data[i] = lp * env;
+    }
+  }
+  return buffer;
+}
+
+function createNoiseBuffer(ctx: AudioContext, durationSec = 2.0): AudioBuffer {
+  const length = Math.floor(ctx.sampleRate * durationSec);
+  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  let b0 = 0;
+  let b1 = 0;
+  let b2 = 0;
+  for (let i = 0; i < length; i++) {
+    const white = Math.random() * 2 - 1;
+    // Soft pink-ish noise curve for realistic rain, wind & gated drums
+    b0 = 0.997 * b0 + white * 0.029;
+    b1 = 0.985 * b1 + white * 0.032;
+    b2 = 0.95 * b2 + white * 0.048;
+    data[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + white * 0.18) * 1.4));
+  }
+  return buffer;
+}
+
+function createWarmSaturationCurve(amount = 14): Float32Array<ArrayBuffer> {
+  const samples = 512;
+  const curve = new Float32Array(new ArrayBuffer(samples * 4));
+  const deg = Math.PI / 180;
+  for (let i = 0; i < samples; i++) {
+    const x = (i * 2) / samples - 1;
+    curve[i] = ((3 + amount) * x * 20 * deg) / (Math.PI + amount * Math.abs(x));
+  }
+  return curve;
+}
 
 class SynthAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
-  private musicGain: GainNode | null = null;
+  private musicBus: GainNode | null = null;
+  private reverbSend: GainNode | null = null;
+  private delaySend: GainNode | null = null;
   private sfxGain: GainNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+
+  private ambientGain: GainNode | null = null;
+  private ambientFilter: BiquadFilterNode | null = null;
+  private droneOsc1: OscillatorNode | null = null;
+  private droneOsc2: OscillatorNode | null = null;
+  private droneGain: GainNode | null = null;
+
   private muted = false;
   private paused = false;
   private mood: MusicMood = 'hawkins';
   private stepIndex = 0;
-  private intervalId: number | null = null;
-  private droneOsc: OscillatorNode | null = null;
-  private droneGain: GainNode | null = null;
+  private nextNoteTime = 0;
+  private schedulerId: number | null = null;
 
   public unlock(): void {
     if (typeof window === 'undefined') return;
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
-      this.ctx = new AudioCtx();
-      this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.42;
-      this.masterGain.connect(this.ctx.destination);
 
-      this.musicGain = this.ctx.createGain();
-      this.musicGain.gain.value = 0.28;
-      this.musicGain.connect(this.masterGain);
+      const ctx = new AudioCtx();
+      this.ctx = ctx;
 
-      this.sfxGain = this.ctx.createGain();
-      this.sfxGain.gain.value = 0.65;
-      this.sfxGain.connect(this.masterGain);
+      // Studio analog master chain: Compressor -> Warm Tape Saturation -> Master Gain
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.value = -16;
+      compressor.knee.value = 18;
+      compressor.ratio.value = 4.5;
+      compressor.attack.value = 0.008;
+      compressor.release.value = 0.18;
 
-      this.startSequencer();
+      const tapeShaper = ctx.createWaveShaper();
+      tapeShaper.curve = createWarmSaturationCurve(8);
+      tapeShaper.oversample = '2x';
+
+      const master = ctx.createGain();
+      master.gain.value = this.muted || this.paused ? 0 : 0.48;
+
+      compressor.connect(tapeShaper);
+      tapeShaper.connect(master);
+      master.connect(ctx.destination);
+      this.masterGain = master;
+
+      // Music bus
+      const musicBus = ctx.createGain();
+      musicBus.gain.value = 0.42;
+      musicBus.connect(compressor);
+      this.musicBus = musicBus;
+
+      // Stereo Hall Reverb Bus (Lexicon 1980s dark cinema feel)
+      const reverb = ctx.createConvolver();
+      reverb.buffer = createHallReverbImpulse(ctx, 2.5, 2.7);
+      const reverbReturn = ctx.createGain();
+      reverbReturn.gain.value = 0.46;
+      reverb.connect(reverbReturn);
+      reverbReturn.connect(compressor);
+
+      const reverbSend = ctx.createGain();
+      reverbSend.gain.value = 0.55;
+      reverbSend.connect(reverb);
+      this.reverbSend = reverbSend;
+
+      // Analog Tape Delay Bus (filtered echo tail)
+      const delay = ctx.createDelay(1.2);
+      delay.delayTime.value = 0.34;
+      const delayFilter = ctx.createBiquadFilter();
+      delayFilter.type = 'lowpass';
+      delayFilter.frequency.value = 1650;
+      const delayFeedback = ctx.createGain();
+      delayFeedback.gain.value = 0.36;
+      const delayReturn = ctx.createGain();
+      delayReturn.gain.value = 0.28;
+
+      delay.connect(delayFilter);
+      delayFilter.connect(delayFeedback);
+      delayFeedback.connect(delay);
+      delayFilter.connect(delayReturn);
+      delayReturn.connect(compressor);
+
+      const delaySend = ctx.createGain();
+      delaySend.gain.value = 0.45;
+      delaySend.connect(delay);
+      this.delaySend = delaySend;
+
+      // SFX bus (dry + light hall reverb)
+      const sfxGain = ctx.createGain();
+      sfxGain.gain.value = 0.72;
+      sfxGain.connect(compressor);
+      sfxGain.connect(reverbSend);
+      this.sfxGain = sfxGain;
+
+      this.noiseBuffer = createNoiseBuffer(ctx, 2.4);
+      this.startAmbientBeds();
+      this.startScheduler();
     }
+
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
@@ -43,7 +277,7 @@ class SynthAudioEngine {
   public setMuted(mute: boolean): void {
     this.muted = mute;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(mute || this.paused ? 0 : 0.42, this.ctx.currentTime, 0.04);
+      this.masterGain.gain.setTargetAtTime(mute || this.paused ? 0 : 0.48, this.ctx.currentTime, 0.05);
     }
   }
 
@@ -54,7 +288,7 @@ class SynthAudioEngine {
   public setPaused(paused: boolean): void {
     this.paused = paused;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.muted || paused ? 0 : 0.42, this.ctx.currentTime, 0.05);
+      this.masterGain.gain.setTargetAtTime(this.muted || paused ? 0 : 0.48, this.ctx.currentTime, 0.06);
     }
   }
 
@@ -62,101 +296,363 @@ class SynthAudioEngine {
     this.mood = nextMood;
   }
 
-  private startSequencer(): void {
-    if (this.intervalId !== null) return;
-    if (!this.ctx || !this.musicGain) return;
+  private startAmbientBeds(): void {
+    if (!this.ctx || !this.musicBus || !this.noiseBuffer) return;
+    const ctx = this.ctx;
 
-    // Continuous subtle analog sub-drone
-    const drone = this.ctx.createOscillator();
-    const dFilter = this.ctx.createBiquadFilter();
-    const dGain = this.ctx.createGain();
-    drone.type = 'sawtooth';
-    drone.frequency.value = 55;
+    // 1. Subtle atmospheric nocturnal rain / Upside Down hollow wind bed
+    const noiseSrc = ctx.createBufferSource();
+    noiseSrc.buffer = this.noiseBuffer;
+    noiseSrc.loop = true;
+
+    const ambFilter = ctx.createBiquadFilter();
+    ambFilter.type = 'bandpass';
+    ambFilter.frequency.value = 460;
+    ambFilter.Q.value = 0.8;
+
+    const ambGain = ctx.createGain();
+    ambGain.gain.value = 0.045;
+
+    noiseSrc.connect(ambFilter);
+    ambFilter.connect(ambGain);
+    ambGain.connect(this.musicBus);
+    noiseSrc.start();
+
+    this.ambientFilter = ambFilter;
+    this.ambientGain = ambGain;
+
+    // 2. Dual detuned analog sub-bass drone
+    const osc1 = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    const dFilter = ctx.createBiquadFilter();
+    const dGain = ctx.createGain();
+
+    osc1.type = 'sawtooth';
+    osc2.type = 'triangle';
+    osc1.frequency.value = 65.41;
+    osc2.frequency.value = 65.41 * 1.004;
     dFilter.type = 'lowpass';
-    dFilter.frequency.value = 140;
-    dGain.gain.value = 0.08;
-    drone.connect(dFilter);
+    dFilter.frequency.value = 155;
+    dFilter.Q.value = 1.6;
+    dGain.gain.value = 0.1;
+
+    osc1.connect(dFilter);
+    osc2.connect(dFilter);
     dFilter.connect(dGain);
-    dGain.connect(this.musicGain);
-    drone.start();
-    this.droneOsc = drone;
+    dGain.connect(this.musicBus);
+    osc1.start();
+    osc2.start();
+
+    this.droneOsc1 = osc1;
+    this.droneOsc2 = osc2;
     this.droneGain = dGain;
+  }
 
-    // 1980s analog arpeggio sequencer (original C-minor / E-minor suspense motifs)
-    const hawkinsArp = [130.81, 164.81, 196.0, 246.94, 261.63, 246.94, 196.0, 164.81];
-    const horrorArp = [110.0, 130.81, 155.56, 164.81, 110.0, 123.47, 146.83, 130.81];
-    const upsideArp = [82.41, 98.0, 123.47, 130.81, 82.41, 87.31, 110.0, 98.0];
-    const combatArp = [130.81, 130.81, 155.56, 196.0, 130.81, 174.61, 155.56, 233.08];
+  private startScheduler(): void {
+    if (this.schedulerId !== null || !this.ctx) return;
+    this.nextNoteTime = this.ctx.currentTime + 0.06;
 
-    this.intervalId = window.setInterval(() => {
-      if (!this.ctx || !this.musicGain || this.muted || this.paused || this.ctx.state !== 'running') {
+    // Sample-accurate lookahead scheduler (runs every 45ms, schedules 160ms ahead)
+    this.schedulerId = window.setInterval(() => {
+      if (!this.ctx || this.ctx.state !== 'running') return;
+      if (this.muted || this.paused) {
+        this.nextNoteTime = this.ctx.currentTime + 0.06;
         return;
       }
 
-      const now = this.ctx.currentTime;
-      const pattern =
-        this.mood === 'combat'
-          ? combatArp
-          : this.mood === 'upside_down'
-          ? upsideArp
-          : this.mood === 'horror'
-          ? horrorArp
-          : hawkinsArp;
+      const score = MOOD_SCORES[this.mood];
+      const stepDur = 60 / score.bpm / 2; // Crisp 8th-note grid
 
-      const freq = pattern[this.stepIndex % pattern.length];
+      while (this.nextNoteTime < this.ctx.currentTime + 0.16) {
+        this.scheduleStep(this.stepIndex, this.nextNoteTime, stepDur);
+        this.nextNoteTime += stepDur;
+        this.stepIndex++;
+      }
+    }, 45);
+  }
 
-      // Analog synth arp voice
-      const osc = this.ctx.createOscillator();
-      const filter = this.ctx.createBiquadFilter();
-      const gain = this.ctx.createGain();
+  private scheduleStep(step: number, time: number, stepDur: number): void {
+    if (!this.ctx || !this.musicBus || !this.reverbSend || !this.delaySend) return;
+    const score = MOOD_SCORES[this.mood];
+    const barIdx = Math.floor(step / 8) % score.bars.length;
+    const stepInBar = step % 8;
+    const bar = score.bars[barIdx];
 
-      osc.type = this.mood === 'combat' ? 'sawtooth' : 'triangle';
-      osc.frequency.setValueAtTime(freq, now);
-
-      filter.type = 'lowpass';
-      const cutoff =
-        this.mood === 'combat'
-          ? 1250 + Math.sin(this.stepIndex * 0.4) * 450
-          : this.mood === 'hawkins'
-          ? 820 + Math.sin(this.stepIndex * 0.25) * 340
-          : 480 + Math.sin(this.stepIndex * 0.2) * 180;
-      filter.frequency.setValueAtTime(cutoff, now);
-      filter.Q.value = 3.5;
-
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(this.mood === 'combat' ? 0.22 : 0.16, now + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-
-      osc.connect(filter);
-      filter.connect(gain);
-      gain.connect(this.musicGain);
-      osc.start(now);
-      osc.stop(now + 0.24);
-
-      // Combat synth kick on beats 0 & 4
-      if (this.mood === 'combat' && this.stepIndex % 2 === 0) {
-        const kick = this.ctx.createOscillator();
-        const kg = this.ctx.createGain();
-        kick.type = 'sine';
-        kick.frequency.setValueAtTime(110, now);
-        kick.frequency.exponentialRampToValueAtTime(36, now + 0.12);
-        kg.gain.setValueAtTime(0.28, now);
-        kg.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
-        kick.connect(kg);
-        kg.connect(this.musicGain);
-        kick.start(now);
-        kick.stop(now + 0.15);
+    // Smoothly shift ambient bed & sub-drone on bar downbeat
+    if (stepInBar === 0) {
+      if (this.droneOsc1 && this.droneOsc2 && this.droneGain) {
+        this.droneOsc1.frequency.setTargetAtTime(bar.root, time, 0.35);
+        this.droneOsc2.frequency.setTargetAtTime(bar.root * 1.004, time, 0.35);
+        this.droneGain.gain.setTargetAtTime(
+          this.mood === 'upside_down' ? 0.17 : this.mood === 'combat' ? 0.14 : 0.1,
+          time,
+          0.3
+        );
+      }
+      if (this.ambientFilter && this.ambientGain) {
+        const targetFreq =
+          this.mood === 'upside_down' ? 230 : this.mood === 'horror' ? 320 : 620;
+        const targetGain =
+          this.mood === 'upside_down' ? 0.09 : this.mood === 'combat' ? 0.025 : 0.05;
+        this.ambientFilter.frequency.setTargetAtTime(targetFreq, time, 0.5);
+        this.ambientGain.gain.setTargetAtTime(targetGain, time, 0.5);
       }
 
-      // Update drone pitch to root
-      if (this.droneOsc && this.droneGain) {
-        const targetRoot = this.mood === 'upside_down' ? 41.2 : this.mood === 'horror' ? 55 : 65.41;
-        this.droneOsc.frequency.setTargetAtTime(targetRoot, now, 0.4);
-        this.droneGain.gain.setTargetAtTime(this.mood === 'upside_down' ? 0.16 : 0.08, now, 0.3);
-      }
+      // Lush 4-voice Juno/Prophet analog string pad swelling across each bar
+      this.triggerAnalogPad(bar.chord, time, stepDur * 7.8);
+    }
 
-      this.stepIndex++;
-    }, 220);
+    // 1. Iconic dual-oscillator analog 1980s synth arpeggio
+    const arpFreq = bar.arp[stepInBar];
+    this.triggerAnalogArp(arpFreq, time, stepDur, step);
+
+    // 2. Pulsing Moog bassline (driving 8ths in combat, heartbeat pulse in Hawkins/horror)
+    if (
+      this.mood === 'combat' ||
+      stepInBar === 0 ||
+      stepInBar === 3 ||
+      (this.mood === 'hawkins' && stepInBar === 6)
+    ) {
+      this.triggerMoogBass(bar.root, time, stepDur * (this.mood === 'combat' ? 0.85 : 1.5));
+    }
+
+    // 3. Cinematic percussion (80s gated drums in combat, deep ominous pulse in horror/upside_down)
+    if (this.mood === 'combat') {
+      if (stepInBar === 0 || stepInBar === 3 || stepInBar === 4) {
+        this.triggerAnalogKick(time, 0.34);
+      }
+      if (stepInBar === 2 || stepInBar === 6) {
+        this.triggerGatedSnare(time, 0.22);
+      }
+      this.triggerHiHat(time, stepInBar % 2 === 0 ? 0.065 : 0.035);
+    } else if (this.mood === 'hawkins' && (stepInBar === 0 || stepInBar === 4)) {
+      // Soft muffled 1980s heartbeat pulse
+      this.triggerAnalogKick(time, 0.13);
+    } else if ((this.mood === 'horror' || this.mood === 'upside_down') && stepInBar === 0 && barIdx % 2 === 0) {
+      // Distant dark cinematic boom
+      this.triggerAnalogKick(time, 0.24, 62, 26, 0.45);
+    }
+  }
+
+  private triggerAnalogArp(freq: number, time: number, dur: number, step: number): void {
+    if (!this.ctx || !this.musicBus || !this.reverbSend || !this.delaySend) return;
+    const ctx = this.ctx;
+
+    const oscA = ctx.createOscillator();
+    const oscB = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    oscA.type = 'sawtooth';
+    oscB.type = this.mood === 'upside_down' ? 'triangle' : 'sawtooth';
+    oscA.frequency.setValueAtTime(freq, time);
+    oscB.frequency.setValueAtTime(freq * 1.0055, time); // Classic analog unison detune
+
+    filter.type = 'lowpass';
+    const sweepLfo = 0.5 + 0.5 * Math.sin(step * 0.18);
+    const peakCutoff =
+      this.mood === 'combat'
+        ? 1950 + sweepLfo * 1100
+        : this.mood === 'hawkins'
+        ? 1150 + sweepLfo * 780
+        : this.mood === 'horror'
+        ? 760 + sweepLfo * 420
+        : 540 + sweepLfo * 280;
+    filter.frequency.setValueAtTime(peakCutoff, time);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(180, peakCutoff * 0.24), time + dur * 0.92);
+    filter.Q.value = this.mood === 'combat' ? 4.2 : 2.8;
+
+    const peakVol = this.mood === 'combat' ? 0.14 : this.mood === 'hawkins' ? 0.11 : 0.085;
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(peakVol, time + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0008, time + dur * 0.96);
+
+    oscA.connect(filter);
+    oscB.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.musicBus);
+    gain.connect(this.delaySend);
+    gain.connect(this.reverbSend);
+
+    oscA.start(time);
+    oscB.start(time);
+    oscA.stop(time + dur + 0.03);
+    oscB.stop(time + dur + 0.03);
+  }
+
+  private triggerAnalogPad(chordFreqs: number[], time: number, dur: number): void {
+    if (!this.ctx || !this.musicBus || !this.reverbSend) return;
+    const ctx = this.ctx;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    const baseCut = this.mood === 'combat' ? 980 : this.mood === 'upside_down' ? 440 : 720;
+    filter.frequency.setValueAtTime(baseCut * 0.65, time);
+    filter.frequency.linearRampToValueAtTime(baseCut * 1.35, time + dur * 0.55);
+    filter.frequency.linearRampToValueAtTime(baseCut * 0.7, time + dur);
+    filter.Q.value = 1.4;
+
+    const gain = ctx.createGain();
+    const vol = this.mood === 'upside_down' ? 0.055 : 0.048;
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(vol, time + dur * 0.35);
+    gain.gain.exponentialRampToValueAtTime(0.0005, time + dur + 0.25);
+
+    filter.connect(gain);
+    gain.connect(this.musicBus);
+    gain.connect(this.reverbSend);
+
+    for (let i = 0; i < chordFreqs.length; i++) {
+      const f = chordFreqs[i];
+      const o1 = ctx.createOscillator();
+      const o2 = ctx.createOscillator();
+      o1.type = 'sawtooth';
+      o2.type = 'triangle';
+      o1.frequency.setValueAtTime(f * (1 - 0.003), time);
+      o2.frequency.setValueAtTime(f * (1 + 0.003), time);
+      o1.connect(filter);
+      o2.connect(filter);
+      o1.start(time);
+      o2.start(time);
+      o1.stop(time + dur + 0.3);
+      o2.stop(time + dur + 0.3);
+    }
+  }
+
+  private triggerMoogBass(rootFreq: number, time: number, dur: number): void {
+    if (!this.ctx || !this.musicBus) return;
+    const ctx = this.ctx;
+    const osc = ctx.createOscillator();
+    const sub = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    osc.type = 'sawtooth';
+    sub.type = 'sine';
+    osc.frequency.setValueAtTime(rootFreq, time);
+    sub.frequency.setValueAtTime(rootFreq, time);
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(this.mood === 'combat' ? 520 : 280, time);
+    filter.frequency.exponentialRampToValueAtTime(110, time + dur);
+    filter.Q.value = 2.6;
+
+    const peak = this.mood === 'combat' ? 0.22 : 0.14;
+    gain.gain.setValueAtTime(0.001, time);
+    gain.gain.linearRampToValueAtTime(peak, time + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, time + dur);
+
+    osc.connect(filter);
+    sub.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.musicBus);
+
+    osc.start(time);
+    sub.start(time);
+    osc.stop(time + dur + 0.02);
+    sub.stop(time + dur + 0.02);
+  }
+
+  private triggerAnalogKick(
+    time: number,
+    volume: number,
+    startHz = 128,
+    endHz = 36,
+    dur = 0.18
+  ): void {
+    if (!this.ctx || !this.musicBus || !this.reverbSend) return;
+    const ctx = this.ctx;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(startHz, time);
+    osc.frequency.exponentialRampToValueAtTime(endHz, time + dur * 0.72);
+    gain.gain.setValueAtTime(volume, time);
+    gain.gain.exponentialRampToValueAtTime(0.0008, time + dur);
+    osc.connect(gain);
+    gain.connect(this.musicBus);
+    if (dur > 0.3) gain.connect(this.reverbSend);
+    osc.start(time);
+    osc.stop(time + dur + 0.02);
+  }
+
+  private triggerGatedSnare(time: number, volume: number): void {
+    if (!this.ctx || !this.musicBus || !this.reverbSend || !this.noiseBuffer) return;
+    const ctx = this.ctx;
+    // Noise snap
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 1650;
+    bp.Q.value = 0.7;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(volume, time);
+    ng.gain.exponentialRampToValueAtTime(0.001, time + 0.19);
+    noise.connect(bp);
+    bp.connect(ng);
+    ng.connect(this.musicBus);
+    ng.connect(this.reverbSend);
+    noise.start(time);
+    noise.stop(time + 0.2);
+
+    // Drum shell body
+    const body = ctx.createOscillator();
+    const bg = ctx.createGain();
+    body.type = 'triangle';
+    body.frequency.setValueAtTime(195, time);
+    body.frequency.exponentialRampToValueAtTime(98, time + 0.08);
+    bg.gain.setValueAtTime(volume * 0.7, time);
+    bg.gain.exponentialRampToValueAtTime(0.001, time + 0.09);
+    body.connect(bg);
+    bg.connect(this.musicBus);
+    body.start(time);
+    body.stop(time + 0.1);
+  }
+
+  private triggerHiHat(time: number, volume: number): void {
+    if (!this.ctx || !this.musicBus || !this.noiseBuffer) return;
+    const ctx = this.ctx;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 6800;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(volume, time);
+    g.gain.exponentialRampToValueAtTime(0.0008, time + 0.05);
+    src.connect(hp);
+    hp.connect(g);
+    g.connect(this.musicBus);
+    src.start(time);
+    src.stop(time + 0.055);
+  }
+
+  private playFilteredNoise(
+    now: number,
+    dur: number,
+    startFreq: number,
+    endFreq: number,
+    vol: number,
+    filterType: BiquadFilterType = 'bandpass'
+  ): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer) return;
+    const ctx = this.ctx;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const f = ctx.createBiquadFilter();
+    f.type = filterType;
+    f.frequency.setValueAtTime(startFreq, now);
+    f.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + dur);
+    f.Q.value = 1.2;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(vol, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    src.connect(f);
+    f.connect(g);
+    g.connect(this.sfxGain);
+    src.start(now);
+    src.stop(now + dur + 0.02);
   }
 
   public playSfx(
@@ -181,144 +677,208 @@ class SynthAudioEngine {
     if (!this.ctx || !this.sfxGain || this.muted || this.paused) return;
     if (this.ctx.state !== 'running') return;
 
-    const now = this.ctx.currentTime;
-    const jitter = 0.92 + Math.random() * 0.16;
-
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const jitter = 0.93 + Math.random() * 0.14;
 
     if (kind === 'attack_melee') {
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(240 * jitter, now);
-      osc.frequency.exponentialRampToValueAtTime(75, now + 0.11);
-      gain.gain.setValueAtTime(0.28, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
-      osc.connect(gain);
-      gain.connect(this.sfxGain);
-      osc.start(now);
-      osc.stop(now + 0.13);
+      // Realistic air whoosh + wooden bat snap
+      this.playFilteredNoise(now, 0.13, 1400 * jitter, 280, 0.3, 'bandpass');
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(210 * jitter, now);
+      o.frequency.exponentialRampToValueAtTime(68, now + 0.11);
+      g.gain.setValueAtTime(0.24, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      o.connect(g);
+      g.connect(this.sfxGain);
+      o.start(now);
+      o.stop(now + 0.13);
     } else if (kind === 'attack_psychic') {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(520 * jitter, now);
-      osc.frequency.exponentialRampToValueAtTime(190, now + 0.18);
-      gain.gain.setValueAtTime(0.24, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
-      osc.connect(gain);
-      gain.connect(this.sfxGain);
-      osc.start(now);
-      osc.stop(now + 0.2);
+      // Deep telekinetic pressure wave + shimmer overtone
+      const sub = ctx.createOscillator();
+      const hi = ctx.createOscillator();
+      const g = ctx.createGain();
+      sub.type = 'sine';
+      hi.type = 'triangle';
+      sub.frequency.setValueAtTime(140 * jitter, now);
+      sub.frequency.exponentialRampToValueAtTime(48, now + 0.24);
+      hi.frequency.setValueAtTime(580 * jitter, now);
+      hi.frequency.exponentialRampToValueAtTime(220, now + 0.22);
+      g.gain.setValueAtTime(0.26, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+      sub.connect(g);
+      hi.connect(g);
+      g.connect(this.sfxGain);
+      sub.start(now);
+      hi.start(now);
+      sub.stop(now + 0.26);
+      hi.stop(now + 0.26);
+      this.playFilteredNoise(now, 0.18, 2400, 620, 0.12, 'bandpass');
     } else if (kind === 'attack_shot') {
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(320 * jitter, now);
-      osc.frequency.exponentialRampToValueAtTime(52, now + 0.14);
-      gain.gain.setValueAtTime(0.3, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
-      osc.connect(gain);
-      gain.connect(this.sfxGain);
-      osc.start(now);
-      osc.stop(now + 0.16);
+      // Punchy 1986 shotgun / slingshot crack + low-end boom
+      this.playFilteredNoise(now, 0.2, 3200 * jitter, 180, 0.48, 'lowpass');
+      const boom = ctx.createOscillator();
+      const g = ctx.createGain();
+      boom.type = 'sine';
+      boom.frequency.setValueAtTime(175 * jitter, now);
+      boom.frequency.exponentialRampToValueAtTime(38, now + 0.16);
+      g.gain.setValueAtTime(0.38, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      boom.connect(g);
+      g.connect(this.sfxGain);
+      boom.start(now);
+      boom.stop(now + 0.19);
     } else if (kind === 'dodge') {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(180 * jitter, now);
-      osc.frequency.exponentialRampToValueAtTime(380, now + 0.1);
-      gain.gain.setValueAtTime(0.18, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
-      osc.connect(gain);
-      gain.connect(this.sfxGain);
-      osc.start(now);
-      osc.stop(now + 0.12);
+      this.playFilteredNoise(now, 0.14, 420, 1500, 0.22, 'bandpass');
     } else if (kind === 'special') {
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(180, now);
-      osc.frequency.exponentialRampToValueAtTime(640, now + 0.25);
-      gain.gain.setValueAtTime(0.32, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
-      osc.connect(gain);
-      gain.connect(this.sfxGain);
-      osc.start(now);
-      osc.stop(now + 0.36);
+      // Cinematic sub-drop + rising analog brass/psychic surge
+      this.playFilteredNoise(now, 0.42, 480, 3400, 0.24, 'bandpass');
+      for (const mult of [1, 1.5, 2.01]) {
+        const o = ctx.createOscillator();
+        const f = ctx.createBiquadFilter();
+        const g = ctx.createGain();
+        o.type = 'sawtooth';
+        o.frequency.setValueAtTime(110 * mult, now);
+        o.frequency.exponentialRampToValueAtTime(330 * mult, now + 0.36);
+        f.type = 'lowpass';
+        f.frequency.setValueAtTime(2200, now);
+        g.gain.setValueAtTime(0.14, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+        o.connect(f);
+        f.connect(g);
+        g.connect(this.sfxGain);
+        o.start(now);
+        o.stop(now + 0.47);
+      }
     } else if (kind === 'hit') {
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(150 * jitter, now);
-      osc.frequency.exponentialRampToValueAtTime(55, now + 0.09);
-      gain.gain.setValueAtTime(0.28, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
-      osc.connect(gain);
-      gain.connect(this.sfxGain);
-      osc.start(now);
-      osc.stop(now + 0.11);
+      this.playFilteredNoise(now, 0.08, 1200, 260, 0.32, 'lowpass');
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(145 * jitter, now);
+      o.frequency.exponentialRampToValueAtTime(48, now + 0.09);
+      g.gain.setValueAtTime(0.32, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+      o.connect(g);
+      g.connect(this.sfxGain);
+      o.start(now);
+      o.stop(now + 0.11);
     } else if (kind === 'player_hurt') {
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(135, now);
-      osc.frequency.exponentialRampToValueAtTime(48, now + 0.22);
-      gain.gain.setValueAtTime(0.38, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-      osc.connect(gain);
-      gain.connect(this.sfxGain);
-      osc.start(now);
-      osc.stop(now + 0.25);
+      this.playFilteredNoise(now, 0.2, 900, 140, 0.34, 'lowpass');
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(125, now);
+      o.frequency.exponentialRampToValueAtTime(42, now + 0.26);
+      g.gain.setValueAtTime(0.34, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      o.connect(g);
+      g.connect(this.sfxGain);
+      o.start(now);
+      o.stop(now + 0.29);
     } else if (kind === 'enemy_die') {
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(340 * jitter, now);
-      osc.frequency.exponentialRampToValueAtTime(62, now + 0.28);
-      gain.gain.setValueAtTime(0.28, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
-      osc.connect(gain);
-      gain.connect(this.sfxGain);
-      osc.start(now);
-      osc.stop(now + 0.31);
+      // Guttural monster screech + organic collapse
+      this.playFilteredNoise(now, 0.32, 2200, 220, 0.26, 'bandpass');
+      const o = ctx.createOscillator();
+      const f = ctx.createBiquadFilter();
+      const g = ctx.createGain();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(380 * jitter, now);
+      o.frequency.exponentialRampToValueAtTime(58, now + 0.34);
+      f.type = 'bandpass';
+      f.frequency.setValueAtTime(920, now);
+      f.Q.value = 3.5;
+      g.gain.setValueAtTime(0.3, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+      o.connect(f);
+      f.connect(g);
+      g.connect(this.sfxGain);
+      o.start(now);
+      o.stop(now + 0.38);
     } else if (kind === 'telegraph') {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(280, now);
-      osc.frequency.linearRampToValueAtTime(520, now + 0.24);
-      gain.gain.setValueAtTime(0.14, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
-      osc.connect(gain);
-      gain.connect(this.sfxGain);
-      osc.start(now);
-      osc.stop(now + 0.27);
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(240, now);
+      o.frequency.exponentialRampToValueAtTime(520, now + 0.25);
+      g.gain.setValueAtTime(0.14, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      o.connect(g);
+      g.connect(this.sfxGain);
+      o.start(now);
+      o.stop(now + 0.3);
     } else if (kind === 'clock_chime') {
-      // Haunting Creel House grandfather clock BONG
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(98, now);
-      osc.frequency.exponentialRampToValueAtTime(92, now + 1.1);
-      gain.gain.setValueAtTime(0.45, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 1.25);
-      osc.connect(gain);
-      gain.connect(this.sfxGain);
-      osc.start(now);
-      osc.stop(now + 1.28);
-    } else if (kind === 'pickup' || kind === 'puzzle_ok' || kind === 'level_up' || kind === 'victory') {
+      // Authentic multi-partial Creel House Grandfather Clock BONG (inharmonic bronze bell)
+      const partials = [
+        { ratio: 1.0, amp: 0.36, dur: 2.3 },
+        { ratio: 2.0, amp: 0.2, dur: 1.8 },
+        { ratio: 2.756, amp: 0.14, dur: 1.4 },
+        { ratio: 4.07, amp: 0.08, dur: 0.9 },
+      ];
+      const base = 92.5; // Dark F#2 bell
+      for (const p of partials) {
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.type = 'sine';
+        o.frequency.setValueAtTime(base * p.ratio, now);
+        o.frequency.exponentialRampToValueAtTime(base * p.ratio * 0.985, now + p.dur);
+        g.gain.setValueAtTime(p.amp, now);
+        g.gain.exponentialRampToValueAtTime(0.0005, now + p.dur);
+        o.connect(g);
+        g.connect(this.sfxGain);
+        o.start(now);
+        o.stop(now + p.dur + 0.05);
+      }
+    } else if (
+      kind === 'pickup' ||
+      kind === 'puzzle_ok' ||
+      kind === 'level_up' ||
+      kind === 'victory'
+    ) {
       const notes =
         kind === 'victory'
-          ? [261.63, 329.63, 392.0, 523.25]
+          ? [261.63, 329.63, 392.0, 523.25, 659.25]
           : kind === 'level_up'
           ? [293.66, 369.99, 440.0, 587.33]
           : [392.0, 523.25];
       notes.forEach((n, idx) => {
-        if (!this.ctx || !this.sfxGain) return;
-        const o = this.ctx.createOscillator();
-        const g = this.ctx.createGain();
-        o.type = 'triangle';
-        o.frequency.setValueAtTime(n, now + idx * 0.08);
-        g.gain.setValueAtTime(0.24, now + idx * 0.08);
-        g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.08 + 0.24);
-        o.connect(g);
-        g.connect(this.sfxGain);
-        o.start(now + idx * 0.08);
-        o.stop(now + idx * 0.08 + 0.26);
+        const o1 = ctx.createOscillator();
+        const o2 = ctx.createOscillator();
+        const f = ctx.createBiquadFilter();
+        const g = ctx.createGain();
+        o1.type = 'sawtooth';
+        o2.type = 'triangle';
+        o1.frequency.setValueAtTime(n, now + idx * 0.09);
+        o2.frequency.setValueAtTime(n * 1.004, now + idx * 0.09);
+        f.type = 'lowpass';
+        f.frequency.setValueAtTime(2100, now + idx * 0.09);
+        g.gain.setValueAtTime(0.001, now + idx * 0.09);
+        g.gain.linearRampToValueAtTime(0.16, now + idx * 0.09 + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0008, now + idx * 0.09 + 0.36);
+        o1.connect(f);
+        o2.connect(f);
+        f.connect(g);
+        g.connect(this.sfxGain!);
+        o1.start(now + idx * 0.09);
+        o2.start(now + idx * 0.09);
+        o1.stop(now + idx * 0.09 + 0.4);
+        o2.stop(now + idx * 0.09 + 0.4);
       });
     } else {
       // puzzle_fail / defeat
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(160, now);
-      osc.frequency.linearRampToValueAtTime(75, now + 0.35);
-      gain.gain.setValueAtTime(0.26, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
-      osc.connect(gain);
-      gain.connect(this.sfxGain);
-      osc.start(now);
-      osc.stop(now + 0.4);
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(146.83, now);
+      o.frequency.exponentialRampToValueAtTime(65.41, now + 0.48);
+      g.gain.setValueAtTime(0.24, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
+      o.connect(g);
+      g.connect(this.sfxGain);
+      o.start(now);
+      o.stop(now + 0.55);
     }
   }
 }

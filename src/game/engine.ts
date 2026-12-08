@@ -2,6 +2,7 @@ import { synthAudio } from './audio';
 import { CHARACTERS } from './characters';
 import { GAME_MAPS } from './maps';
 import {
+  drawBakedSceneryProp,
   drawCharacterSprite,
   drawEnemySprite,
   drawInteractableProp,
@@ -522,17 +523,190 @@ export class StrangerThingsEngine {
 
   private bakeMapTerrain(): void {
     const ts = this.map.tileSize;
+    const w = this.map.width;
+    const h = this.map.height;
+    const tiles = this.map.tiles;
     const c = document.createElement('canvas');
-    c.width = this.map.width * ts;
-    c.height = this.map.height * ts;
+    c.width = w * ts;
+    c.height = h * ts;
     const tctx = c.getContext('2d')!;
     tctx.imageSmoothingEnabled = false;
-    for (let r = 0; r < this.map.height; r++) {
-      for (let col = 0; col < this.map.width; col++) {
-        const tileImg = getBiomeTileCanvas(this.map.biome, this.map.tiles[r][col]);
+
+    const isSolidTile = (r: number, col: number): boolean => {
+      if (r < 0 || r >= h || col < 0 || col >= w) return true;
+      const t = tiles[r][col];
+      return t === 1 || t === 3 || t === 6 || t === 8;
+    };
+
+    const getTile = (r: number, col: number): number => {
+      if (r < 0 || r >= h || col < 0 || col >= w) return 1;
+      return tiles[r][col];
+    };
+
+    // Pass 1: Multi-variant 48x48 HD biome tiles with roof vs front-facade wall auto-tiling
+    for (let r = 0; r < h; r++) {
+      for (let col = 0; col < w; col++) {
+        const tile = tiles[r][col];
+        const variant = (col * 7 + r * 13 + col * r * 3) & 3;
+        const isFrontWall = tile === 1 ? !isSolidTile(r + 1, col) : true;
+        const tileImg = getBiomeTileCanvas(this.map.biome, tile, variant, isFrontWall);
         tctx.drawImage(tileImg, col * ts, r * ts);
       }
     }
+
+    // Pass 2: Context-aware curbs, realistic 1986 yellow road markings, & soft wall/tree AO shadows
+    for (let r = 0; r < h; r++) {
+      for (let col = 0; col < w; col++) {
+        const tile = tiles[r][col];
+        const x = col * ts;
+        const y = r * ts;
+
+        // Ambient occlusion drop shadow cast south & east from walls/trees onto walkable floors
+        if (!isSolidTile(r, col)) {
+          if (isSolidTile(r - 1, col)) {
+            const grad = tctx.createLinearGradient(x, y, x, y + 18);
+            grad.addColorStop(0, 'rgba(4, 4, 10, 0.56)');
+            grad.addColorStop(1, 'rgba(4, 4, 10, 0)');
+            tctx.fillStyle = grad;
+            tctx.fillRect(x, y, ts, 18);
+          }
+          if (isSolidTile(r, col - 1)) {
+            const grad = tctx.createLinearGradient(x, y, x + 12, y);
+            grad.addColorStop(0, 'rgba(4, 4, 10, 0.36)');
+            grad.addColorStop(1, 'rgba(4, 4, 10, 0)');
+            tctx.fillStyle = grad;
+            tctx.fillRect(x, y, 12, ts);
+          }
+        }
+
+        // Realistic asphalt curbs & center road dashes (only along true road centerlines!)
+        if (tile === 0) {
+          const upAsph = getTile(r - 1, col) === 0;
+          const downAsph = getTile(r + 1, col) === 0;
+          const leftAsph = getTile(r, col - 1) === 0;
+          const rightAsph = getTile(r, col + 1) === 0;
+
+          // Concrete curb trim where road meets non-asphalt
+          tctx.fillStyle = '#4f566e';
+          if (!upAsph) tctx.fillRect(x, y, ts, 4);
+          if (!downAsph) tctx.fillRect(x, y + ts - 4, ts, 4);
+          if (!leftAsph) tctx.fillRect(x, y, 4, ts);
+          if (!rightAsph) tctx.fillRect(x + ts - 4, y, 4, ts);
+
+          // Horizontal lane dash only on center row of a horizontal road
+          if (leftAsph && rightAsph && upAsph && downAsph && r % 2 === 0 && col % 2 === 0) {
+            tctx.fillStyle = 'rgba(217, 173, 54, 0.78)';
+            tctx.fillRect(x + 8, y + ts / 2 - 2, 26, 4);
+          } else if (upAsph && downAsph && !leftAsph && rightAsph && r % 2 === 1) {
+            // Vertical lane edge guide
+            tctx.fillStyle = 'rgba(217, 173, 54, 0.65)';
+            tctx.fillRect(x + ts - 3, y + 10, 3, 24);
+          }
+        }
+      }
+    }
+
+    // Pass 3: Baked environmental storytelling props (avoiding interactables, portals & spawn)
+    const isClearForProp = (wx: number, wy: number, pad = 74): boolean => {
+      if (
+        Math.hypot(wx - this.map.checkpointPos.x, wy - this.map.checkpointPos.y) <
+        pad + 20
+      ) {
+        return false;
+      }
+      for (const item of this.map.interactables) {
+        if (Math.hypot(wx - item.x, wy - item.y) < pad) return false;
+      }
+      for (const p of this.map.portals) {
+        if (Math.hypot(wx - p.x, wy - p.y) < pad + 24) return false;
+      }
+      return true;
+    };
+
+    if (this.map.id === 'hawkins') {
+      // Striped 1986 storefront awnings under Hawkins landmarks
+      const awnings: Array<{ x: number; y: number; w: number; col1: string; col2: string }> = [
+        { x: 5.5 * ts, y: 8 * ts, w: 4 * ts, col1: '#0369a1', col2: '#e0f2fe' },
+        { x: 24.5 * ts, y: 8 * ts, w: 4 * ts, col1: '#be185d', col2: '#fce7f3' },
+        { x: 5 * ts, y: 18 * ts, w: 4 * ts, col1: '#b45309', col2: '#fef3c7' },
+      ];
+      for (const aw of awnings) {
+        for (let sx = 0; sx < aw.w; sx += 12) {
+          tctx.fillStyle = (sx / 12) % 2 === 0 ? aw.col1 : aw.col2;
+          tctx.fillRect(aw.x + sx, aw.y - 4, 12, 11);
+        }
+        tctx.fillStyle = 'rgba(0,0,0,0.45)';
+        tctx.fillRect(aw.x, aw.y + 7, aw.w, 6);
+      }
+
+      // Parked 1986 retro cars along outer street curbs (visual ground detail)
+      const carSpots: Array<{ cx: number; cy: number; color: string }> = [
+        { cx: 6.5 * ts, cy: 9.4 * ts, color: '#7f1d1d' },
+        { cx: 27.5 * ts, cy: 9.4 * ts, color: '#1e3a5f' },
+        { cx: 25.5 * ts, cy: 18.4 * ts, color: '#3f5234' },
+      ];
+      for (const car of carSpots) {
+        if (isClearForProp(car.cx, car.cy, 62)) {
+          drawBakedSceneryProp(tctx, 'retro_car', car.cx, car.cy, car.color);
+        }
+      }
+
+      // Sodium-vapor streetlamps along Hawkins plaza corners
+      for (const light of this.map.lights) {
+        if (light.color === '#fbbf24' && isClearForProp(light.x, light.y, 44)) {
+          drawBakedSceneryProp(tctx, 'streetlamp', light.x, light.y);
+        }
+      }
+    } else if (this.map.biome === 'cemetery') {
+      for (let r = 2; r < h - 2; r += 3) {
+        for (let col = 2; col < w - 2; col += 4) {
+          if (tiles[r][col] === 2) {
+            const wx = col * ts + ts / 2;
+            const wy = r * ts + ts / 2;
+            if (isClearForProp(wx, wy, 72)) {
+              drawBakedSceneryProp(tctx, 'gravestone', wx, wy);
+            }
+          }
+        }
+      }
+    } else if (this.map.biome === 'creel_house') {
+      const spots = [
+        [6.5 * ts, 5.5 * ts],
+        [26.5 * ts, 5.5 * ts],
+        [6.5 * ts, 17.5 * ts],
+        [26.5 * ts, 17.5 * ts],
+      ];
+      for (const [wx, wy] of spots) {
+        if (isClearForProp(wx, wy, 70)) {
+          drawBakedSceneryProp(tctx, 'creel_table', wx, wy);
+        }
+      }
+    } else if (this.map.biome === 'lab') {
+      const spots = [
+        [6.5 * ts, 6.5 * ts],
+        [26.5 * ts, 6.5 * ts],
+        [6.5 * ts, 16.5 * ts],
+        [26.5 * ts, 16.5 * ts],
+      ];
+      for (const [wx, wy] of spots) {
+        if (isClearForProp(wx, wy, 70)) {
+          drawBakedSceneryProp(tctx, 'lab_pod', wx, wy);
+        }
+      }
+    } else if (this.map.biome === 'upside_down' || this.map.biome === 'underground') {
+      for (let r = 2; r < h - 2; r += 3) {
+        for (let col = 3; col < w - 3; col += 5) {
+          if (tiles[r][col] === 7) {
+            const wx = col * ts + ts / 2;
+            const wy = r * ts + ts / 2;
+            if (isClearForProp(wx, wy, 64)) {
+              drawBakedSceneryProp(tctx, 'vine_cluster', wx, wy);
+            }
+          }
+        }
+      }
+    }
+
     this.mapTerrainCanvas = c;
   }
 
@@ -2446,10 +2620,39 @@ export class StrangerThingsEngine {
       this.ctx.drawImage(glowSprite, sxPos - r, syPos - r, r * 2, r * 2);
     }
 
-    // Subtle volumetric fog tint band
-    this.ctx.globalAlpha = this.map.fogDensity * 0.16;
+    // Subtle animated nocturnal rain streaks in outdoor Hawkins/Forest/Cemetery biomes
+    if (
+      this.map.biome === 'hawkins' ||
+      this.map.biome === 'forest' ||
+      this.map.biome === 'cemetery'
+    ) {
+      this.ctx.strokeStyle = 'rgba(186, 230, 253, 0.16)';
+      this.ctx.lineWidth = 1;
+      this.ctx.beginPath();
+      const dropCount = 34;
+      for (let i = 0; i < dropCount; i++) {
+        const rx = ((i * 97 + this.worldTime * 110) % (this.viewW + 80)) - 40;
+        const ry = ((i * 151 + this.worldTime * 540) % (this.viewH + 60)) - 30;
+        this.ctx.moveTo(rx, ry);
+        this.ctx.lineTo(rx - 5, ry + 16);
+      }
+      this.ctx.stroke();
+    }
+
+    // Layered drifting volumetric fog wisps
+    this.ctx.globalAlpha = this.map.fogDensity * 0.14;
     this.ctx.fillStyle = this.map.fogColor;
     this.ctx.fillRect(0, 0, this.viewW, this.viewH);
+
+    const fogSprite = this.getGlowSprite(
+      this.map.biome === 'upside_down' ? '#9f1239' : '#64748b'
+    );
+    this.ctx.globalAlpha = this.map.fogDensity * 0.24;
+    for (let i = 0; i < 4; i++) {
+      const fx = ((i * 390 + this.worldTime * (14 + i * 3)) % (this.viewW + 460)) - 230;
+      const fy = ((i * 210 + Math.sin(this.worldTime * 0.4 + i) * 36) % this.viewH);
+      this.ctx.drawImage(fogSprite, fx - 180, fy - 95, 360, 190);
+    }
 
     this.ctx.restore();
   }
