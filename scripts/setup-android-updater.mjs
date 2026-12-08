@@ -39,12 +39,21 @@ for (const perm of requiredPermissions) {
 }
 fs.writeFileSync(manifestPath, manifest, 'utf8');
 
-// 2. Patch app/build.gradle with versionCode, versionName, and release signingConfigs
+// 2. Patch app/build.gradle with versionCode, versionName, and conditional release signingConfigs
 let gradle = fs.readFileSync(buildGradlePath, 'utf8');
+if (!/versionCode\s+\d+/.test(gradle) || !/versionName\s+"[^"]*"/.test(gradle)) {
+  console.error('Formato inesperado em android/app/build.gradle: versionCode/versionName ausentes.');
+  process.exit(1);
+}
 gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${versionCode}`);
 gradle = gradle.replace(/versionName\s+"[^"]*"/, `versionName "${appVersion}"`);
 
 if (!gradle.includes('signingConfigs {')) {
+  const buildTypesRegex = /buildTypes\s*\{\s*release\s*\{/;
+  if (!buildTypesRegex.test(gradle)) {
+    console.error('Bloco buildTypes { release { } não encontrado em android/app/build.gradle.');
+    process.exit(1);
+  }
   const signingBlock = `    signingConfigs {
         release {
             def ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
@@ -58,8 +67,11 @@ if (!gradle.includes('signingConfigs {')) {
     }
     buildTypes {
         release {
-            signingConfig signingConfigs.release`;
-  gradle = gradle.replace(/buildTypes\s*\{\s*release\s*\{/, signingBlock);
+            def ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
+            if (ksPath != null && !ksPath.isEmpty() && file(ksPath).exists()) {
+                signingConfig signingConfigs.release
+            }`;
+  gradle = gradle.replace(buildTypesRegex, signingBlock);
 }
 fs.writeFileSync(buildGradlePath, gradle, 'utf8');
 

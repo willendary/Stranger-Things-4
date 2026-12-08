@@ -26,6 +26,7 @@ import {
   consumeInventoryItem,
   createNewSaveData,
   parseSaveData,
+  SAVE_BACKUP_STORAGE_KEY,
   SAVE_STORAGE_KEY,
   serializeSaveData,
   unlockSkillNode,
@@ -49,30 +50,55 @@ type ActiveOverlay =
   | { type: 'inventory' }
   | { type: 'worldmap' };
 
-function loadStoredSave(): SaveGameData | null {
+interface StoredSaveLoadResult {
+  save: SaveGameData | null;
+  recoveredFromCorruption: boolean;
+}
+
+function loadStoredSaveWithRecovery(): StoredSaveLoadResult {
   try {
     const raw = localStorage.getItem(SAVE_STORAGE_KEY);
-    if (!raw) return null;
-    return parseSaveData(raw);
-  } catch {
-    return null;
+    if (!raw) return { save: null, recoveredFromCorruption: false };
+    const parsed = parseSaveData(raw);
+    if (parsed) {
+      return { save: parsed, recoveredFromCorruption: false };
+    }
+    // Preserve corrupted payload as backup before clearing the broken primary slot
+    try {
+      localStorage.setItem(SAVE_BACKUP_STORAGE_KEY, raw);
+      localStorage.removeItem(SAVE_STORAGE_KEY);
+    } catch (backupErr) {
+      if (import.meta.env.DEV) {
+        console.warn('[save] Não foi possível salvar backup do save corrompido:', backupErr);
+      }
+    }
+    if (import.meta.env.DEV) {
+      console.warn('[save] Save corrompido detectado no armazenamento local; backup preservado.');
+    }
+    return { save: null, recoveredFromCorruption: true };
+  } catch (err) {
+    if (import.meta.env.DEV) {
+      console.warn('[save] Armazenamento local indisponível ao carregar save:', err);
+    }
+    return { save: null, recoveredFromCorruption: false };
   }
 }
 
 export default function App() {
-  const initialStored = useRef<SaveGameData | null>(loadStoredSave());
+  const initialLoad = useRef<StoredSaveLoadResult>(loadStoredSaveWithRecovery());
+  const initialStored = initialLoad.current.save;
   const autostart =
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).get('autostart') === '1';
 
   const [screenState, setScreenState] = useState<GameScreenState>(autostart ? 'playing' : 'title');
   const [selectedTitleChar, setSelectedTitleChar] = useState<CharacterId>(
-    initialStored.current?.activeCharacter || 'eleven'
+    initialStored?.activeCharacter || 'eleven'
   );
   const [saveData, setSaveData] = useState<SaveGameData>(
-    () => initialStored.current || createNewSaveData('eleven')
+    () => initialStored || createNewSaveData('eleven')
   );
-  const [hasSavedGame, setHasSavedGame] = useState<boolean>(Boolean(initialStored.current));
+  const [hasSavedGame, setHasSavedGame] = useState<boolean>(Boolean(initialStored));
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [overlay, setOverlay] = useState<ActiveOverlay>(null);
   const [notice, setNotice] = useState<{ text: string; tone: 'info' | 'warning' | 'success' } | null>(
@@ -100,6 +126,18 @@ export default function App() {
   useEffect(() => {
     document.body.dataset.state = screenState;
   }, [screenState]);
+
+  // Notify player if a corrupted local save had to be quarantined on startup
+  useEffect(() => {
+    if (initialLoad.current.recoveredFromCorruption) {
+      setNotice({
+        text: 'Save anterior corrompido detectado — backup preservado com segurança.',
+        tone: 'warning',
+      });
+      const timer = window.setTimeout(() => setNotice(null), 5500);
+      return () => window.clearTimeout(timer);
+    }
+  }, []);
 
   // Silent background auto-update check on launch when built from GitHub Actions
   useEffect(() => {
@@ -261,10 +299,21 @@ export default function App() {
   }, [enterPlaying, selectedTitleChar, showNotice]);
 
   const handleContinue = useCallback(() => {
-    const loaded = loadStoredSave() || saveData;
+    const result = loadStoredSaveWithRecovery();
+    if (result.recoveredFromCorruption) {
+      const fresh = createNewSaveData(selectedTitleChar);
+      setHasSavedGame(false);
+      enterPlaying(fresh, true);
+      showNotice(
+        'Save anterior estava corrompido (backup preservado). Nova campanha iniciada com segurança.',
+        'warning'
+      );
+      return;
+    }
+    const loaded = result.save || saveData;
     enterPlaying(loaded, true);
     showNotice(`Campanha retomada em ${GAME_MAPS[loaded.currentMap].name}.`, 'info');
-  }, [enterPlaying, saveData, showNotice]);
+  }, [enterPlaying, saveData, selectedTitleChar, showNotice]);
 
   const handleCloseOverlay = useCallback(() => {
     setOverlay(null);
@@ -602,8 +651,8 @@ export default function App() {
       )}
 
       {/* Subtle Transient World Notification Toast */}
-      {notice && screenState === 'playing' && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-20 pointer-events-none px-4 max-w-[92vw]">
+      {notice && (screenState === 'playing' || screenState === 'title') && (
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-30 pointer-events-none px-4 max-w-[92vw]">
           <div
             className={`rounded-md border px-4 py-2 text-xs font-semibold shadow-lg shadow-black/80 text-center ${
               notice.tone === 'success'

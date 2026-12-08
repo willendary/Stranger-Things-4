@@ -30,8 +30,10 @@ RPG de ação e sobrevivência em Pixel Art HD (campanha de 7 capítulos, 8 mapa
 
 - A cada novo `git push` na branch `main` (ou ao criar uma tag como `v1.1.0`), o GitHub Actions gera automaticamente uma versão superior (ex.: `v1.0.1` → `v1.0.2`) e publica na aba **Releases**.
 - Quando o jogador abre o APK instalado (ou toca em **Pausar → Verificar Atualizações**), o app consulta a última Release, mostra as notas da versão, baixa o novo `.apk` com barra de progresso e abre o instalador nativo do Android para atualizar por cima mantendo o progresso salvo.
-- **Dica para assinatura permanente em produção**: sem configuração extra, o GitHub Actions reutiliza uma chave de assinatura em cache para manter atualizações compatíveis. Para garantir a mesma assinatura permanentemente (mesmo se o cache do GitHub expirar após 7 dias sem commits), gere um keystore uma única vez e salve nos **Secrets** do repositório:
-  - `ANDROID_KEYSTORE_BASE64`
-  - `ANDROID_KEYSTORE_PASSWORD`
-  - `ANDROID_KEY_ALIAS`
-  - `ANDROID_KEY_PASSWORD`
+- **Assinatura segura em produção (Secrets do GitHub)**: nenhum segredo, senha ou keystore fica salvo no código do repositório.
+  - Sem Secrets configurados, o workflow gera automaticamente um **APK de teste (Debug)** seguro e pronto para download em **Actions** e **Releases**.
+  - Para gerar **APK Release assinado** com assinatura permanente (necessária para atualizações por cima mantendo o save), configure os 4 Secrets em **Settings → Secrets and variables → Actions**:
+    - `ANDROID_KEYSTORE_BASE64` (arquivo `.keystore` codificado em base64)
+    - `ANDROID_KEYSTORE_PASSWORD`
+    - `ANDROID_KEY_ALIAS`
+    - `ANDROID_KEY_PASSWORD`

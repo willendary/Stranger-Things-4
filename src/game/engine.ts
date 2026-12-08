@@ -139,6 +139,7 @@ export class StrangerThingsEngine {
   private glowSpriteCache = new Map<string, HTMLCanvasElement>();
   private mapTerrainCanvas: HTMLCanvasElement | null = null;
   private needsPausedRender = false;
+  private storageWarned = false;
 
   constructor(canvas: HTMLCanvasElement, initialSave: SaveGameData, callbacks: EngineCallbacks) {
     this.canvas = canvas;
@@ -364,8 +365,17 @@ export class StrangerThingsEngine {
     this.save = snap;
     try {
       localStorage.setItem(SAVE_STORAGE_KEY, serializeSaveData(snap));
-    } catch {
-      // ignore storage quota failures
+    } catch (err) {
+      if (import.meta.env.DEV) {
+        console.warn('[save] Falha ao gravar autosave no localStorage:', err);
+      }
+      if (!this.storageWarned) {
+        this.storageWarned = true;
+        this.callbacks.onNotice(
+          'Armazenamento local indisponível — use Exportar Save JSON na pausa para guardar seu progresso.',
+          'warning'
+        );
+      }
     }
     this.callbacks.onSaveChanged(snap);
   }
@@ -1110,10 +1120,18 @@ export class StrangerThingsEngine {
         Math.abs(p.y - portal.y) < portal.height * 0.5
       ) {
         if (portal.requiredFlag && !this.save.flags[portal.requiredFlag]) {
-          // Gently nudge back and notify
+          // Gently nudge back through tile collision so player can never be shoved into a wall
           const pushAngle = Math.atan2(p.y - portal.y, p.x - portal.x);
-          p.x += Math.cos(pushAngle) * 28;
-          p.y += Math.sin(pushAngle) * 28;
+          const pushed = resolveCircleTileMovement(
+            this.map,
+            p.x,
+            p.y,
+            Math.cos(pushAngle) * 28,
+            Math.sin(pushAngle) * 28,
+            13
+          );
+          p.x = pushed.x;
+          p.y = pushed.y;
           synthAudio.playSfx('puzzle_fail');
           this.callbacks.onNotice(portal.lockedMessage || 'Área bloqueada.', 'warning');
         } else {

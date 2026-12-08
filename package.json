@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/game/rules.test.ts src/game/updater.test.ts",
+    "test": "tsx --test src/game/rules.test.ts src/game/updater.test.ts src/game/campaign.test.ts",
     "android:prepare": "node scripts/setup-android-updater.mjs"
   },
   "dependencies": {

@@ -83,14 +83,7 @@ jobs:
           npx cap sync android
           node scripts/setup-android-updater.mjs
 
-      - name: Restore cached signing keystore (fallback when repository secrets are not set)
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 == '' }}
-        uses: actions/cache@v4
-        with:
-          path: .ci-keystore
-          key: android-signing-keystore-${{ github.repository }}-v1
-
-      - name: Prepare Android signing keystore
+      - name: Configure Android signing mode (secrets-only, no hardcoded credentials)
         id: signing
         shell: bash
         env:
@@ -99,36 +92,21 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          mkdir -p .ci-keystore
-          KS_PATH="${GITHUB_WORKSPACE}/.ci-keystore/release.keystore"
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 --decode > "$KS_PATH"
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            KS_DIR="${RUNNER_TEMP}/android-signing"
+            mkdir -p "$KS_DIR"
+            KS_PATH="${KS_DIR}/release.keystore"
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KS_PATH"
+            chmod 600 "$KS_PATH"
             echo "ANDROID_KEYSTORE_PATH=${KS_PATH}" >> "$GITHUB_ENV"
             echo "ANDROID_KEYSTORE_PASSWORD=${KEYSTORE_PASS}" >> "$GITHUB_ENV"
             echo "ANDROID_KEY_ALIAS=${KEY_ALIAS}" >> "$GITHUB_ENV"
             echo "ANDROID_KEY_PASSWORD=${KEY_PASS}" >> "$GITHUB_ENV"
-            echo "Using repository secret keystore."
+            echo "build_mode=release" >> "$GITHUB_OUTPUT"
+            echo "Configured signed Release APK build using repository secrets."
           else
-            DEFAULT_PASS="hawkins1986upsidedown"
-            DEFAULT_ALIAS="hawkins-release"
-            if [ ! -f "$KS_PATH" ]; then
-              keytool -genkeypair -v \
-                -keystore "$KS_PATH" \
-                -alias "$DEFAULT_ALIAS" \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -storepass "$DEFAULT_PASS" \
-                -keypass "$DEFAULT_PASS" \
-                -dname "CN=Stranger Things Upside Down, OU=Hawkins, O=Hawkins, L=Hawkins, S=IN, C=US"
-              echo "Generated reusable CI keystore."
-            else
-              echo "Reusing cached CI keystore for consistent in-place APK upgrades."
-            fi
-            echo "ANDROID_KEYSTORE_PATH=${KS_PATH}" >> "$GITHUB_ENV"
-            echo "ANDROID_KEYSTORE_PASSWORD=${DEFAULT_PASS}" >> "$GITHUB_ENV"
-            echo "ANDROID_KEY_ALIAS=${DEFAULT_ALIAS}" >> "$GITHUB_ENV"
-            echo "ANDROID_KEY_PASSWORD=${DEFAULT_PASS}" >> "$GITHUB_ENV"
+            echo "build_mode=debug" >> "$GITHUB_OUTPUT"
+            echo "::warning::Signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) not fully configured. Building standard Debug APK for testing (no hardcoded credentials)."
           fi
 
       - name: Accept Android SDK licenses
@@ -138,20 +116,36 @@ jobs:
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
           fi
 
-      - name: Compile signed Release APK
+      - name: Compile Android APK
         working-directory: android
+        env:
+          BUILD_MODE: ${{ steps.signing.outputs.build_mode }}
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleRelease --no-daemon
+          if [ "$BUILD_MODE" = "release" ]; then
+            ./gradlew assembleRelease --no-daemon
+          else
+            ./gradlew assembleDebug --no-daemon
+          fi
 
       - name: Package final APK
         shell: bash
         env:
           APP_VERSION: ${{ steps.version.outputs.app_version }}
+          BUILD_MODE: ${{ steps.signing.outputs.build_mode }}
         run: |
           mkdir -p release
-          APK_SOURCE="android/app/build/outputs/apk/release/app-release.apk"
-          APK_TARGET="release/stranger-things-upside-down-v${APP_VERSION}.apk"
+          if [ "$BUILD_MODE" = "release" ]; then
+            APK_SOURCE="android/app/build/outputs/apk/release/app-release.apk"
+            APK_TARGET="release/stranger-things-upside-down-v${APP_VERSION}.apk"
+          else
+            APK_SOURCE="android/app/build/outputs/apk/debug/app-debug.apk"
+            APK_TARGET="release/stranger-things-upside-down-v${APP_VERSION}-debug.apk"
+          fi
+          if [ ! -f "$APK_SOURCE" ]; then
+            echo "Expected APK not found at ${APK_SOURCE}" >&2
+            exit 1
+          fi
           cp "$APK_SOURCE" "$APK_TARGET"
           ls -lh "$APK_TARGET"
           echo "apk_path=${APK_TARGET}" >> "$GITHUB_ENV"
@@ -159,7 +153,7 @@ jobs:
       - name: Upload APK build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: stranger-things-upside-down-v${{ steps.version.outputs.app_version }}
+          name: stranger-things-upside-down-v${{ steps.version.outputs.app_version }}-${{ steps.signing.outputs.build_mode }}
           path: ${{ env.apk_path }}
           retention-days: 30
 

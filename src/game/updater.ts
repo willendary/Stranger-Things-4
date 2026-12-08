@@ -51,12 +51,20 @@ const TRUSTED_UPDATE_HOSTS = new Set([
   'github-releases.githubusercontent.com',
 ]);
 
+const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
+
+export function sanitizeAppVersion(raw: string | undefined | null, fallback = '1.0.0'): string {
+  if (!raw) return fallback;
+  const normalized = normalizeVersion(String(raw));
+  return SEMVER_PATTERN.test(normalized) ? normalized : fallback;
+}
+
 export function getAppVersion(): string {
   const envVersion =
     typeof import.meta !== 'undefined' && import.meta.env?.VITE_APP_VERSION
       ? String(import.meta.env.VITE_APP_VERSION).trim()
       : '';
-  return normalizeVersion(envVersion || '1.0.0');
+  return sanitizeAppVersion(envVersion, '1.0.0');
 }
 
 export function getConfiguredGitHubRepo(): string {
@@ -245,7 +253,10 @@ export async function checkForAppUpdate(options?: {
     const json = await res.json();
     const release = parseGitHubReleasePayload(json);
     return evaluateUpdateStatus(currentVersion, release, true);
-  } catch {
+  } catch (err) {
+    if (typeof import.meta !== 'undefined' && import.meta.env?.DEV) {
+      console.warn('[updater] Falha ao consultar GitHub Releases:', err);
+    }
     return {
       status: 'error',
       currentVersion,
@@ -290,7 +301,10 @@ export async function installAppUpdate(
         ok: Boolean(res.started),
         message: res.message || 'Instalador do Android aberto com a nova versão.',
       };
-    } catch {
+    } catch (err) {
+      if (typeof import.meta !== 'undefined' && import.meta.env?.DEV) {
+        console.warn('[updater] Falha no instalador nativo Android:', err);
+      }
       return {
         ok: false,
         message: 'Falha ao baixar ou iniciar o instalador da atualização.',
@@ -315,7 +329,10 @@ export async function installAppUpdate(
       ok: true,
       message: `Download de ${update.apkFileName} iniciado.`,
     };
-  } catch {
+  } catch (err) {
+    if (typeof import.meta !== 'undefined' && import.meta.env?.DEV) {
+      console.warn('[updater] Falha ao iniciar download web do APK:', err);
+    }
     return {
       ok: false,
       message: 'Não foi possível iniciar o download do APK.',

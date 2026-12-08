@@ -270,7 +270,11 @@ class SynthAudioEngine {
     }
 
     if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+      this.ctx.resume().catch((err) => {
+        if (import.meta.env.DEV) {
+          console.warn('[audio] Não foi possível retomar AudioContext:', err);
+        }
+      });
     }
   }
 

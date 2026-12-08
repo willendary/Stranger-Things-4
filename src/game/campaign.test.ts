@@ -1,0 +1,414 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { CHARACTER_ORDER } from './characters';
+import { GAME_MAPS, WORLD_MAP_NODES } from './maps';
+import {
+  addItemToInventory,
+  applyXpGain,
+  computeCharacterStats,
+  createNewSaveData,
+  isTileSolid,
+  parseSaveData,
+  serializeSaveData,
+  unlockSkillNode,
+  validatePuzzleAnswer,
+} from './rules';
+import {
+  buildQuests,
+  DIALOGUES,
+  getActiveObjectiveText,
+  ITEM_CATALOG,
+  LORE_DOCUMENTS,
+} from './story';
+import type { GameMapDefinition, MapId } from './types';
+
+function computeReachableTiles(map: GameMapDefinition, startTx: number, startTy: number): Set<string> {
+  const visited = new Set<string>();
+  if (isTileSolid(map, startTx, startTy)) return visited;
+  const queue: Array<[number, number]> = [[startTx, startTy]];
+  visited.add(`${startTx},${startTy}`);
+  const dirs: Array<[number, number]> = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+  while (queue.length > 0) {
+    const [cx, cy] = queue.shift()!;
+    for (const [dx, dy] of dirs) {
+      const nx = cx + dx;
+      const ny = cy + dy;
+      const key = `${nx},${ny}`;
+      if (!visited.has(key) && !isTileSolid(map, nx, ny)) {
+        visited.add(key);
+        queue.push([nx, ny]);
+      }
+    }
+  }
+  return visited;
+}
+
+test('all 8 maps have reachable checkpoints, interactables, portals, and enemy spawns via BFS', () => {
+  for (const map of Object.values(GAME_MAPS)) {
+    const ts = map.tileSize;
+    const spawnTx = Math.floor(map.defaultSpawn.x / ts);
+    const spawnTy = Math.floor(map.defaultSpawn.y / ts);
+    const reachable = computeReachableTiles(map, spawnTx, spawnTy);
+    assert.ok(reachable.size > 40, `Map ${map.id} should have large reachable walkable area`);
+
+    // Checkpoint must be reachable
+    const cpTx = Math.floor(map.checkpointPos.x / ts);
+    const cpTy = Math.floor(map.checkpointPos.y / ts);
+    assert.ok(
+      reachable.has(`${cpTx},${cpTy}`),
+      `Map ${map.id} checkpoint (${cpTx},${cpTy}) must be reachable from defaultSpawn`
+    );
+
+    // Every interactable must have a reachable walkable tile within interaction range (<= 96px)
+    for (const item of map.interactables) {
+      let canReach = false;
+      for (const key of reachable) {
+        const [tx, ty] = key.split(',').map(Number);
+        const wx = tx * ts + ts / 2;
+        const wy = ty * ts + ts / 2;
+        if (Math.hypot(wx - item.x, wy - item.y) <= 92) {
+          canReach = true;
+          break;
+        }
+      }
+      assert.ok(
+        canReach,
+        `Map ${map.id} interactable "${item.id}" at (${item.x},${item.y}) must be reachable`
+      );
+    }
+
+    // Every portal trigger box must overlap at least one reachable walkable tile
+    for (const portal of map.portals) {
+      let portalReachable = false;
+      for (const key of reachable) {
+        const [tx, ty] = key.split(',').map(Number);
+        const wx = tx * ts + ts / 2;
+        const wy = ty * ts + ts / 2;
+        if (
+          Math.abs(wx - portal.x) < portal.width * 0.5 &&
+          Math.abs(wy - portal.y) < portal.height * 0.5
+        ) {
+          portalReachable = true;
+          break;
+        }
+      }
+      assert.ok(
+        portalReachable,
+        `Map ${map.id} portal "${portal.id}" must be reachable by walking`
+      );
+    }
+
+    // Every enemy spawn must sit on a reachable walkable tile
+    for (const enemy of map.enemySpawns) {
+      const etx = Math.floor(enemy.x / ts);
+      const ety = Math.floor(enemy.y / ts);
+      assert.ok(
+        reachable.has(`${etx},${ety}`),
+        `Map ${map.id} enemy "${enemy.id}" at (${etx},${ety}) must spawn on reachable floor`
+      );
+    }
+  }
+});
+
+test('portal transitions land safely outside return triggers and all 8 maps form a strongly connected graph', () => {
+  const allMapIds = Object.keys(GAME_MAPS) as MapId[];
+  assert.equal(allMapIds.length, 8);
+
+  // Verify landing coordinates are walkable and do not immediately re-trigger destination portals
+  for (const map of Object.values(GAME_MAPS)) {
+    for (const portal of map.portals) {
+      const dest = GAME_MAPS[portal.targetMap];
+      assert.ok(dest, `Portal ${portal.id} targets missing map ${portal.targetMap}`);
+      const tx = Math.floor(portal.targetX / dest.tileSize);
+      const ty = Math.floor(portal.targetY / dest.tileSize);
+      assert.equal(
+        isTileSolid(dest, tx, ty),
+        false,
+        `Portal ${portal.id} landing (${tx},${ty}) in ${dest.id} must be walkable`
+      );
+
+      for (const destPortal of dest.portals) {
+        const overlapsReturn =
+          Math.abs(portal.targetX - destPortal.x) < destPortal.width * 0.5 &&
+          Math.abs(portal.targetY - destPortal.y) < destPortal.height * 0.5;
+        assert.equal(
+          overlapsReturn,
+          false,
+          `Portal ${portal.id} landing in ${dest.id} must not overlap return portal ${destPortal.id}`
+        );
+      }
+    }
+  }
+
+  // Forward reachability from hawkins
+  const visitedForward = new Set<MapId>(['hawkins']);
+  const q: MapId[] = ['hawkins'];
+  while (q.length > 0) {
+    const cur = q.shift()!;
+    for (const p of GAME_MAPS[cur].portals) {
+      if (!visitedForward.has(p.targetMap)) {
+        visitedForward.add(p.targetMap);
+        q.push(p.targetMap);
+      }
+    }
+  }
+  assert.equal(visitedForward.size, allMapIds.length, 'Every map must be reachable from hawkins');
+
+  // Return reachability back to hawkins from every map (zero trap maps)
+  for (const startId of allMapIds) {
+    const seen = new Set<MapId>([startId]);
+    const queue: MapId[] = [startId];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      for (const p of GAME_MAPS[cur].portals) {
+        if (!seen.has(p.targetMap)) {
+          seen.add(p.targetMap);
+          queue.push(p.targetMap);
+        }
+      }
+    }
+    assert.ok(seen.has('hawkins'), `Player must be able to return to hawkins from ${startId}`);
+  }
+
+  // World map graph matches all 8 maps
+  assert.equal(WORLD_MAP_NODES.length, 8);
+  for (const node of WORLD_MAP_NODES) {
+    assert.ok(GAME_MAPS[node.id], `World map node ${node.id} must exist in GAME_MAPS`);
+    for (const conn of node.connections) {
+      assert.ok(GAME_MAPS[conn], `Connection ${conn} from ${node.id} must exist`);
+    }
+  }
+});
+
+test('all story references (dialogues, lore documents, items, puzzles, portal flags) are valid and resolvable', () => {
+  const obtainableFlags = new Set<string>([
+    'school_lock_solved',
+    'creel_clock_solved',
+    'lab_terminal_solved',
+    'alpha_demogorgon_defeated',
+    'vecna_defeated',
+  ]);
+  for (const dlg of Object.values(DIALOGUES)) {
+    if (dlg.onCompleteFlag) obtainableFlags.add(dlg.onCompleteFlag);
+    if (dlg.grantItemId) {
+      assert.ok(ITEM_CATALOG[dlg.grantItemId], `Dialogue ${dlg.id} references missing item`);
+    }
+    if (dlg.grantDocumentId) {
+      assert.ok(LORE_DOCUMENTS[dlg.grantDocumentId], `Dialogue ${dlg.id} references missing doc`);
+    }
+  }
+
+  for (const map of Object.values(GAME_MAPS)) {
+    for (const item of map.interactables) {
+      if (item.flagToSet) obtainableFlags.add(item.flagToSet);
+      if (item.dialogueId) {
+        assert.ok(DIALOGUES[item.dialogueId], `Interactable ${item.id} references missing dialogue`);
+      }
+      if (item.documentId) {
+        assert.ok(
+          LORE_DOCUMENTS[item.documentId],
+          `Interactable ${item.id} references missing document`
+        );
+      }
+      if (item.itemId) {
+        assert.ok(ITEM_CATALOG[item.itemId], `Interactable ${item.id} references missing item`);
+      }
+      if (item.puzzleId) {
+        const validSolutions: Record<string, string[]> = {
+          school_lock: ['RED', 'BLUE', 'RED'],
+          creel_clock: ['3', '6', '9', '12'],
+          lab_terminal: ['0', '0', '1', '1'],
+        };
+        assert.equal(
+          validatePuzzleAnswer(item.puzzleId, validSolutions[item.puzzleId]),
+          true,
+          `Puzzle ${item.puzzleId} must have a working solution`
+        );
+      }
+    }
+
+    for (const portal of map.portals) {
+      if (portal.requiredFlag) {
+        assert.ok(
+          obtainableFlags.has(portal.requiredFlag),
+          `Portal ${portal.id} requires unobtainable flag "${portal.requiredFlag}"`
+        );
+      }
+    }
+  }
+});
+
+test('full 7-chapter campaign progresses cleanly from intro to Vecna victory without softlocks', () => {
+  const save = createNewSaveData('eleven');
+
+  // Chapter 1
+  assert.equal(
+    getActiveObjectiveText(save.flags, save.solvedPuzzles, save.defeatedBosses, save.collectedDocuments)
+      .chapter,
+    1
+  );
+
+  // Complete Robin intro -> Chapter 2
+  save.flags.met_robin = true;
+  save.collectedDocuments.push('doc_hawkins_post');
+  assert.equal(
+    getActiveObjectiveText(save.flags, save.solvedPuzzles, save.defeatedBosses, save.collectedDocuments)
+      .chapter,
+    2
+  );
+
+  // School investigation & lock -> Chapter 3
+  save.collectedDocuments.push('doc_counselor_notes');
+  assert.equal(validatePuzzleAnswer('school_lock', ['RED', 'BLUE', 'RED']), true);
+  save.solvedPuzzles.push('school_lock');
+  save.flags.school_lock_solved = true;
+  assert.equal(
+    getActiveObjectiveText(save.flags, save.solvedPuzzles, save.defeatedBosses, save.collectedDocuments)
+      .chapter,
+    3
+  );
+
+  // Creel House diary & clock -> Chapter 4
+  save.collectedDocuments.push('doc_creel_diary');
+  assert.equal(validatePuzzleAnswer('creel_clock', ['3', '6', '9', '12']), true);
+  save.solvedPuzzles.push('creel_clock');
+  save.flags.creel_clock_solved = true;
+  assert.equal(
+    getActiveObjectiveText(save.flags, save.solvedPuzzles, save.defeatedBosses, save.collectedDocuments)
+      .chapter,
+    4
+  );
+
+  // Lab Hopper + NINA Terminal -> Chapter 5
+  save.flags.met_hopper = true;
+  assert.equal(validatePuzzleAnswer('lab_terminal', ['0', '0', '1', '1']), true);
+  save.solvedPuzzles.push('lab_terminal');
+  save.flags.lab_terminal_solved = true;
+  save.inventory = addItemToInventory(save.inventory, 'lab_keycard', 1);
+  assert.equal(
+    getActiveObjectiveText(save.flags, save.solvedPuzzles, save.defeatedBosses, save.collectedDocuments)
+      .chapter,
+    5
+  );
+
+  // Underground Alpha Demogorgon -> Chapter 6
+  save.defeatedBosses.push('alpha_demogorgon');
+  save.flags.alpha_demogorgon_defeated = true;
+  assert.equal(
+    getActiveObjectiveText(save.flags, save.solvedPuzzles, save.defeatedBosses, save.collectedDocuments)
+      .chapter,
+    6
+  );
+
+  // Upside Down 3 Psychic Anchors -> Chapter 7
+  save.flags.anchor_1 = true;
+  save.flags.anchor_2 = true;
+  save.flags.anchor_3 = true;
+  assert.equal(
+    getActiveObjectiveText(save.flags, save.solvedPuzzles, save.defeatedBosses, save.collectedDocuments)
+      .chapter,
+    7
+  );
+
+  // Vecna defeated -> Campaign complete
+  save.defeatedBosses.push('vecna');
+  save.flags.vecna_defeated = true;
+  const finalObj = getActiveObjectiveText(
+    save.flags,
+    save.solvedPuzzles,
+    save.defeatedBosses,
+    save.collectedDocuments
+  );
+  assert.equal(finalObj.chapter, 7);
+  assert.match(finalObj.text, /Hawkins está salva/i);
+
+  const mainQuests = buildQuests(
+    save.flags,
+    save.solvedPuzzles,
+    save.defeatedBosses,
+    save.collectedDocuments
+  ).filter((q) => q.type === 'main');
+  assert.equal(mainQuests.length, 7);
+  for (const q of mainQuests) {
+    assert.ok(
+      q.objectives.every((o) => o.completed),
+      `Main quest ${q.id} should be complete at end of campaign`
+    );
+  }
+});
+
+test('save parser rejects invalid map IDs and safely recovers wall-clipped or malformed payloads', () => {
+  // Invalid map ID must be rejected instead of crashing engine initialization
+  const unknownMapPayload = JSON.stringify({
+    activeCharacter: 'eleven',
+    currentMap: 'nonexistent_dimension',
+    playerX: 500,
+    playerY: 500,
+  });
+  assert.equal(parseSaveData(unknownMapPayload), null);
+
+  // Non-finite coordinates must be rejected
+  assert.equal(
+    parseSaveData(
+      JSON.stringify({
+        activeCharacter: 'eleven',
+        currentMap: 'hawkins',
+        playerX: null,
+        playerY: 500,
+      })
+    ),
+    null
+  );
+
+  // Coordinates stuck inside a solid border wall recover safely to map defaultSpawn
+  const wallClipped = parseSaveData(
+    JSON.stringify({
+      activeCharacter: 'steve',
+      currentMap: 'hawkins',
+      playerX: 4,
+      playerY: 4,
+      chapter: 99,
+      playerHp: -50,
+      discoveredMaps: ['hawkins', 'invalid_map_xyz', 'forest'],
+      inventory: [
+        { id: 'eggo', name: 'Waffles Eggo', category: 'consumable', quantity: 2, description: '' },
+        { id: 'broken', quantity: -3 },
+      ],
+    })
+  );
+  assert.ok(wallClipped);
+  assert.equal(wallClipped.playerX, GAME_MAPS.hawkins.defaultSpawn.x);
+  assert.equal(wallClipped.playerY, GAME_MAPS.hawkins.defaultSpawn.y);
+  assert.equal(wallClipped.chapter, 7);
+  assert.equal(wallClipped.playerHp, 1);
+  assert.deepEqual(wallClipped.discoveredMaps, ['hawkins', 'forest']);
+  assert.equal(wallClipped.inventory.length, 1);
+});
+
+test('switching among all 6 playable characters preserves independent progression across save round-trips', () => {
+  const save = createNewSaveData('eleven');
+  const leveledEleven = applyXpGain(save.characterProgress.eleven, 240).next;
+  const skilledEleven = unlockSkillNode('eleven', leveledEleven, 'el_mind_1').next;
+  save.characterProgress.eleven = skilledEleven;
+
+  // Switch to Dustin and level him too
+  save.activeCharacter = 'dustin';
+  save.characterProgress.dustin = applyXpGain(save.characterProgress.dustin, 150).next;
+
+  const restored = parseSaveData(serializeSaveData(save));
+  assert.ok(restored);
+  assert.equal(restored.activeCharacter, 'dustin');
+  assert.equal(restored.characterProgress.eleven.level, skilledEleven.level);
+  assert.equal(restored.characterProgress.eleven.unlockedSkills.el_mind_1, 1);
+  assert.ok(restored.characterProgress.dustin.level >= 2);
+
+  for (const cid of CHARACTER_ORDER) {
+    const stats = computeCharacterStats(cid, restored.characterProgress[cid], restored.inventory);
+    assert.ok(stats.maxHp > 0 && stats.attack > 0 && stats.speed > 0);
+  }
+});

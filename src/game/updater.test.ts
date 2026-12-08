@@ -6,7 +6,15 @@ import {
   evaluateUpdateStatus,
   isTrustedUpdateUrl,
   parseGitHubReleasePayload,
+  sanitizeAppVersion,
 } from './updater';
+
+test('sanitizeAppVersion accepts valid semver and rejects arbitrary non-version strings', () => {
+  assert.equal(sanitizeAppVersion('1.2.3'), '1.2.3');
+  assert.equal(sanitizeAppVersion('v2.4.10+42'), '2.4.10+42');
+  assert.equal(sanitizeAppVersion('invalid_secret_or_handle'), '1.0.0');
+  assert.equal(sanitizeAppVersion(''), '1.0.0');
+});
 
 test('compareSemver orders major, minor, patch, and v-prefixed tags accurately', () => {
   assert.equal(compareSemver('1.0.1', '1.0.0'), 1);

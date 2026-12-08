@@ -1,4 +1,5 @@
 import { CHARACTERS, createInitialCharacterProgress } from './characters';
+import { GAME_MAPS } from './maps';
 import { createInitialInventory, ITEM_CATALOG } from './story';
 import type {
   CharacterId,
@@ -6,12 +7,14 @@ import type {
   EnemyRuntime,
   GameMapDefinition,
   InventoryItem,
+  MapId,
   PuzzleId,
   SaveGameData,
   TileType,
 } from './types';
 
 export const SAVE_STORAGE_KEY = 'stranger_things_upside_down_save_v1';
+export const SAVE_BACKUP_STORAGE_KEY = 'stranger_things_upside_down_save_corrupted_backup_v1';
 export const SAVE_VERSION = 1;
 
 export const SOLID_TILES = new Set<TileType>([1, 3, 6, 8]);
@@ -333,26 +336,158 @@ export function parseSaveData(raw: string): SaveGameData | null {
     const parsed = JSON.parse(raw) as Partial<SaveGameData>;
     if (!parsed || typeof parsed !== 'object') return null;
     if (!parsed.activeCharacter || !CHARACTERS[parsed.activeCharacter]) return null;
-    if (!parsed.currentMap || typeof parsed.playerX !== 'number' || typeof parsed.playerY !== 'number') {
+    if (!parsed.currentMap || !(parsed.currentMap in GAME_MAPS)) return null;
+    if (
+      typeof parsed.playerX !== 'number' ||
+      typeof parsed.playerY !== 'number' ||
+      !Number.isFinite(parsed.playerX) ||
+      !Number.isFinite(parsed.playerY)
+    ) {
       return null;
     }
+
     const base = createNewSaveData(parsed.activeCharacter);
+    const mapDef = GAME_MAPS[parsed.currentMap];
+
+    // Recover safely to map defaultSpawn if saved coordinates fall outside bounds or inside a solid tile
+    const tx = Math.floor(parsed.playerX / mapDef.tileSize);
+    const ty = Math.floor(parsed.playerY / mapDef.tileSize);
+    const coordsValid = !isTileSolid(mapDef, tx, ty);
+    const safeX = coordsValid ? parsed.playerX : mapDef.defaultSpawn.x;
+    const safeY = coordsValid ? parsed.playerY : mapDef.defaultSpawn.y;
+
+    const validDiscovered: MapId[] = Array.isArray(parsed.discoveredMaps)
+      ? parsed.discoveredMaps.filter((m): m is MapId => typeof m === 'string' && m in GAME_MAPS)
+      : [];
+    if (!validDiscovered.includes('hawkins')) validDiscovered.unshift('hawkins');
+    if (!validDiscovered.includes(parsed.currentMap)) validDiscovered.push(parsed.currentMap);
+
+    const safeCharProgress: Record<CharacterId, CharacterProgress> = { ...base.characterProgress };
+    if (parsed.characterProgress && typeof parsed.characterProgress === 'object') {
+      for (const cid of Object.keys(base.characterProgress) as CharacterId[]) {
+        const incoming = parsed.characterProgress[cid];
+        if (incoming && typeof incoming === 'object') {
+          const fallback = base.characterProgress[cid];
+          safeCharProgress[cid] = {
+            ...fallback,
+            level:
+              typeof incoming.level === 'number' && Number.isFinite(incoming.level)
+                ? Math.max(1, Math.min(20, Math.round(incoming.level)))
+                : fallback.level,
+            xp:
+              typeof incoming.xp === 'number' && Number.isFinite(incoming.xp)
+                ? Math.max(0, Math.round(incoming.xp))
+                : fallback.xp,
+            xpToNext:
+              typeof incoming.xpToNext === 'number' && Number.isFinite(incoming.xpToNext)
+                ? Math.max(50, Math.round(incoming.xpToNext))
+                : fallback.xpToNext,
+            skillPoints:
+              typeof incoming.skillPoints === 'number' && Number.isFinite(incoming.skillPoints)
+                ? Math.max(0, Math.round(incoming.skillPoints))
+                : fallback.skillPoints,
+            unlockedSkills:
+              incoming.unlockedSkills && typeof incoming.unlockedSkills === 'object'
+                ? { ...incoming.unlockedSkills }
+                : {},
+            equippedWeapon:
+              typeof incoming.equippedWeapon === 'string' && incoming.equippedWeapon.trim()
+                ? incoming.equippedWeapon
+                : fallback.equippedWeapon,
+            equippedAccessory:
+              typeof incoming.equippedAccessory === 'string' && incoming.equippedAccessory.trim()
+                ? incoming.equippedAccessory
+                : fallback.equippedAccessory,
+          };
+        }
+      }
+    }
+
+    const safeInventory: InventoryItem[] = Array.isArray(parsed.inventory)
+      ? parsed.inventory.filter(
+          (item): item is InventoryItem =>
+            Boolean(item) &&
+            typeof item === 'object' &&
+            typeof item.id === 'string' &&
+            typeof item.name === 'string' &&
+            typeof item.category === 'string' &&
+            typeof item.quantity === 'number' &&
+            Number.isFinite(item.quantity) &&
+            item.quantity > 0
+        )
+      : base.inventory;
+
+    const stats = computeCharacterStats(
+      parsed.activeCharacter,
+      safeCharProgress[parsed.activeCharacter],
+      safeInventory
+    );
+
+    const safeHp =
+      typeof parsed.playerHp === 'number' && Number.isFinite(parsed.playerHp)
+        ? Math.max(1, Math.min(stats.maxHp, Math.round(parsed.playerHp)))
+        : stats.maxHp;
+    const safeEnergy =
+      typeof parsed.playerEnergy === 'number' && Number.isFinite(parsed.playerEnergy)
+        ? Math.max(0, Math.min(stats.maxEnergy, Math.round(parsed.playerEnergy)))
+        : stats.maxEnergy;
+    const safeChapter =
+      typeof parsed.chapter === 'number' && Number.isFinite(parsed.chapter)
+        ? Math.max(1, Math.min(7, Math.round(parsed.chapter)))
+        : base.chapter;
+
+    const sanitizeStrArr = (val: unknown): string[] =>
+      Array.isArray(val) ? val.filter((s): s is string => typeof s === 'string') : [];
+
+    const incomingStats = parsed.stats && typeof parsed.stats === 'object' ? parsed.stats : undefined;
+
     return {
       ...base,
-      ...parsed,
-      flags: { ...base.flags, ...(parsed.flags || {}) },
-      discoveredMaps: Array.isArray(parsed.discoveredMaps) && parsed.discoveredMaps.length > 0
-        ? parsed.discoveredMaps
-        : ['hawkins'],
-      collectedDocuments: Array.isArray(parsed.collectedDocuments) ? parsed.collectedDocuments : [],
-      openedChests: Array.isArray(parsed.openedChests) ? parsed.openedChests : [],
-      solvedPuzzles: Array.isArray(parsed.solvedPuzzles) ? parsed.solvedPuzzles : [],
-      defeatedBosses: Array.isArray(parsed.defeatedBosses) ? parsed.defeatedBosses : [],
-      characterProgress: { ...base.characterProgress, ...(parsed.characterProgress || {}) },
-      inventory: Array.isArray(parsed.inventory) ? parsed.inventory : base.inventory,
-      stats: { ...base.stats, ...(parsed.stats || {}) },
+      version: SAVE_VERSION,
+      savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : base.savedAt,
+      activeCharacter: parsed.activeCharacter,
+      currentMap: parsed.currentMap,
+      playerX: safeX,
+      playerY: safeY,
+      playerHp: safeHp,
+      playerEnergy: safeEnergy,
+      chapter: safeChapter,
+      flags:
+        parsed.flags && typeof parsed.flags === 'object'
+          ? { ...base.flags, ...parsed.flags }
+          : base.flags,
+      discoveredMaps: validDiscovered,
+      collectedDocuments: sanitizeStrArr(parsed.collectedDocuments),
+      openedChests: sanitizeStrArr(parsed.openedChests),
+      solvedPuzzles: sanitizeStrArr(parsed.solvedPuzzles) as PuzzleId[],
+      defeatedBosses: sanitizeStrArr(parsed.defeatedBosses),
+      characterProgress: safeCharProgress,
+      inventory: safeInventory,
+      stats: {
+        enemiesDefeated:
+          typeof incomingStats?.enemiesDefeated === 'number' &&
+          Number.isFinite(incomingStats.enemiesDefeated)
+            ? Math.max(0, Math.round(incomingStats.enemiesDefeated))
+            : base.stats.enemiesDefeated,
+        elapsedSeconds:
+          typeof incomingStats?.elapsedSeconds === 'number' &&
+          Number.isFinite(incomingStats.elapsedSeconds)
+            ? Math.max(0, incomingStats.elapsedSeconds)
+            : base.stats.elapsedSeconds,
+        score:
+          typeof incomingStats?.score === 'number' && Number.isFinite(incomingStats.score)
+            ? Math.max(0, Math.round(incomingStats.score))
+            : base.stats.score,
+        bestScore:
+          typeof incomingStats?.bestScore === 'number' && Number.isFinite(incomingStats.bestScore)
+            ? Math.max(0, Math.round(incomingStats.bestScore))
+            : base.stats.bestScore,
+      },
     };
-  } catch {
+  } catch (err) {
+    if (typeof import.meta !== 'undefined' && import.meta.env?.DEV) {
+      console.warn('[save] Falha ao interpretar payload de save JSON:', err);
+    }
     return null;
   }
 }
