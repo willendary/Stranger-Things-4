@@ -26,6 +26,11 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          // Exclude workspace-only chat attachments from production web/APK/AAB bundles
+          const distAttachments = path.resolve(distDir, 'assets/aistudio');
+          if (fs.existsSync(distAttachments)) {
+            fs.rmSync(distAttachments, {recursive: true, force: true});
+          }
         },
       },
     ],

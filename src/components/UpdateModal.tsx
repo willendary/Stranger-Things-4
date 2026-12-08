@@ -49,14 +49,14 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 safe-pad-screen"
       style={{ backgroundColor: 'rgba(5, 4, 9, 0.88)' }}
       role="dialog"
       aria-modal="true"
       aria-label="Atualização Disponível"
     >
       <div
-        className="w-full max-w-md rounded-lg border border-[#7f1d1d] p-6 shadow-2xl shadow-black"
+        className="w-full max-w-md max-h-[90vh] overflow-y-auto game-scroll rounded-lg border border-[#7f1d1d] p-5 sm:p-6 shadow-2xl shadow-black"
         style={{ backgroundColor: '#100c14' }}
       >
         <div className="text-center mb-4">

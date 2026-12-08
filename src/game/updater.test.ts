@@ -69,6 +69,39 @@ test('parseGitHubReleasePayload extracts valid APK release asset and ignores non
   assert.equal(parsed.apkFileName, 'stranger-things-upside-down-v1.0.4.apk');
   assert.equal(parsed.apkSizeBytes, 15_728_640);
 
+  // Prefer signed release APK over debug APK when both exist alongside AAB and checksums
+  const multiAsset = parseGitHubReleasePayload({
+    tag_name: 'v1.1.0',
+    assets: [
+      {
+        name: 'SHA256SUMS.txt',
+        size: 256,
+        browser_download_url:
+          'https://github.com/hawkins/game/releases/download/v1.1.0/SHA256SUMS.txt',
+      },
+      {
+        name: 'stranger-things-upside-down-v1.1.0.aab',
+        size: 14_000_000,
+        browser_download_url:
+          'https://github.com/hawkins/game/releases/download/v1.1.0/stranger-things-upside-down-v1.1.0.aab',
+      },
+      {
+        name: 'stranger-things-upside-down-v1.1.0-debug.apk',
+        size: 16_000_000,
+        browser_download_url:
+          'https://github.com/hawkins/game/releases/download/v1.1.0/stranger-things-upside-down-v1.1.0-debug.apk',
+      },
+      {
+        name: 'stranger-things-upside-down-v1.1.0.apk',
+        size: 13_500_000,
+        browser_download_url:
+          'https://github.com/hawkins/game/releases/download/v1.1.0/stranger-things-upside-down-v1.1.0.apk',
+      },
+    ],
+  });
+  assert.ok(multiAsset);
+  assert.equal(multiAsset.apkFileName, 'stranger-things-upside-down-v1.1.0.apk');
+
   // Reject release with untrusted download host
   const untrusted = parseGitHubReleasePayload({
     tag_name: 'v2.0.0',

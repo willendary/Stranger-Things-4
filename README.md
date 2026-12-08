@@ -1,39 +1,72 @@
 # Stranger Things — The Upside Down
 
-RPG de ação e sobrevivência em Pixel Art HD (campanha de 7 capítulos, 8 mapas interconectados, 6 personagens jogáveis com árvores de evolução, chefes em múltiplas fases e controles táteis mobile).
+RPG de ação, exploração e sobrevivência em Pixel Art HD (campanha de 7 capítulos, 8 mapas interconectados, 6 personagens jogáveis com árvores de evolução, 3 puzzles, chefes em múltiplas fases, acessibilidade e controles táteis mobile).
 
-## Como gerar o APK automaticamente no GitHub
+> **Aviso de projeto de fã:** este é um projeto não oficial com arte pixel art, textos, efeitos sonoros e trilha synth originais inspirados na atmosfera de mistério sobrenatural dos anos 1980. Nenhum material proprietário ou segredo de assinatura é mantido no repositório.
 
-1. Crie um repositório no GitHub e envie este projeto para a branch `main` (ou `master`):
-   ```bash
-   git init
-   git add .
-   git commit -m "Versão inicial"
-   git branch -M main
-   git remote add origin https://github.com/SEU_USUARIO/SEU_REPOSITORIO.git
-   git push -u origin main
-   ```
-2. A workflow `.github/workflows/build-apk.yml` será executada automaticamente:
-   - Executa testes unitários e verificação TypeScript.
-   - Compila o jogo já configurado para consultar as **GitHub Releases** do próprio repositório.
-   - Empacota e assina o aplicativo Android com o plugin nativo `AppUpdater`.
-   - Publica o arquivo `.apk` em **Releases** (e também nos **Artifacts** da aba **Actions**).
-3. Baixe o `.apk` diretamente da aba **Releases** no celular Android e instale.
+## Executar e validar localmente
 
-## Como publicar a URL online no GitHub Pages
+Requisitos: **Node.js 24+** (obrigatório para Capacitor 9 CLI; o app web roda em Node 22+).
 
-1. Depois de enviar o projeto para o GitHub, abra o repositório e acesse **Settings → Pages**.
+```bash
+npm install --legacy-peer-deps
+npm run dev          # servidor local em http://localhost:3000
+npm run check        # executa todos os testes unitários, TypeScript (lint) e build web
+```
+
+## Publicação Web no GitHub Pages
+
+1. No repositório do GitHub, abra **Settings → Pages**.
 2. Em **Build and deployment → Source**, selecione **GitHub Actions**.
-3. O workflow `.github/workflows/deploy-pages.yml` publicará o jogo automaticamente na URL `https://SEU_USUARIO.github.io/SEU_REPOSITORIO/` a cada `git push` na branch `main`/`master` (ou manualmente na aba **Actions**).
+3. O workflow `.github/workflows/deploy-pages.yml` roda testes, typecheck e publica automaticamente a cada push na `main`/`master` (ou disparo manual em **Actions**).
 
-## Atualização Automática no APK
+## Build Android (APK + AAB) e GitHub Releases
 
-- A cada novo `git push` na branch `main` (ou ao criar uma tag como `v1.1.0`), o GitHub Actions gera automaticamente uma versão superior (ex.: `v1.0.1` → `v1.0.2`) e publica na aba **Releases**.
-- Quando o jogador abre o APK instalado (ou toca em **Pausar → Verificar Atualizações**), o app consulta a última Release, mostra as notas da versão, baixa o novo `.apk` com barra de progresso e abre o instalador nativo do Android para atualizar por cima mantendo o progresso salvo.
-- **Assinatura segura em produção (Secrets do GitHub)**: nenhum segredo, senha ou keystore fica salvo no código do repositório.
-  - Sem Secrets configurados, o workflow gera automaticamente um **APK de teste (Debug)** seguro e pronto para download em **Actions** e **Releases**.
-  - Para gerar **APK Release assinado** com assinatura permanente (necessária para atualizações por cima mantendo o save), configure os 4 Secrets em **Settings → Secrets and variables → Actions**:
-    - `ANDROID_KEYSTORE_BASE64` (arquivo `.keystore` codificado em base64)
-    - `ANDROID_KEYSTORE_PASSWORD`
-    - `ANDROID_KEY_ALIAS`
-    - `ANDROID_KEY_PASSWORD`
+O workflow `.github/workflows/build-apk.yml` executa em **Node 24 + Java 21**:
+- Roda `npm test` e `npm run lint`.
+- Compila o bundle web com metadados de versão (`VITE_APP_VERSION`, `VITE_GITHUB_REPO`).
+- Gera o projeto Android via Capacitor 9 (`npx cap add android`, `npx cap sync android`) e injeta o plugin nativo `AppUpdater` (`scripts/setup-android-updater.mjs`) com `versionCode` monotônico.
+- Empacota `.apk` (instalação direta e atualização in-app), `.aab` (Google Play) e `SHA256SUMS.txt` em **Actions → Artifacts** e **Releases** (com opção `publish_release` e `build_aab` no disparo manual).
+
+### Como gerar e configurar a assinatura Release (Secrets)
+
+Nenhum keystore, senha ou alias fica salvo no código. Sem Secrets configurados, o workflow gera automaticamente pacotes **Debug** de teste.
+
+Para assinar em modo **Release** (obrigatório para atualizar o APK por cima mantendo o save e publicar na Play Store):
+
+1. Gere um keystore localmente (guarde o arquivo e as senhas em local seguro, fora do Git):
+   ```bash
+   keytool -genkeypair -v -keystore release.keystore -alias hawkins-release \
+     -keyalg RSA -keysize 2048 -validity 10000
+   ```
+2. Converta o keystore para Base64:
+   ```bash
+   base64 -w 0 release.keystore
+   ```
+3. Cadastre os 4 Secrets em **Settings → Secrets and variables → Actions**:
+   - `ANDROID_KEYSTORE_BASE64` — conteúdo Base64 do arquivo `.keystore`
+   - `ANDROID_KEYSTORE_PASSWORD` — senha do keystore
+   - `ANDROID_KEY_ALIAS` — alias da chave (ex.: `hawkins-release`)
+   - `ANDROID_KEY_PASSWORD` — senha da chave
+
+### Build Android local (opcional)
+
+Requer **Node.js 24**, **JDK 21** e **Android SDK** configurados na máquina:
+
+```bash
+npm run build
+npx cap add android
+npx cap sync android
+npm run android:prepare
+cd android && ./gradlew assembleDebug bundleDebug
+```
+
+### Checklist de validação em aparelho Android
+
+Após baixar o `.apk` da aba **Releases** (ou **Actions → Artifacts**) em um celular Android ou emulador:
+- [ ] Instalação conclui sem erro e o ícone abre o jogo em tela cheia respeitando áreas seguras (notch/gestos).
+- [ ] Tela inicial exibe seleção de personagens e inicia nova campanha ou continua save salvo.
+- [ ] Controles táteis (joystick + botões de combate/cura/interação) funcionam em retrato e paisagem.
+- [ ] Áudio, volumes e opções de acessibilidade em **Pausar** funcionam e persistem após fechar/reabrir o app.
+- [ ] Trocar de aplicativo pausa o jogo e suspende o áudio automaticamente; ao voltar, o jogo retoma sem travar.
+- [ ] Em builds Release assinados, **Pausar → Verificar Atualizações** detecta novas Releases e aciona o instalador mantendo o progresso.

@@ -141,17 +141,24 @@ export function parseGitHubReleasePayload(payload: unknown): AppUpdateInfo | nul
   if (!tagName) return null;
 
   let apkAsset: Record<string, unknown> | null = null;
+  let fallbackDebugApk: Record<string, unknown> | null = null;
   for (const item of assets) {
     if (!item || typeof item !== 'object') continue;
     const rec = item as Record<string, unknown>;
     const name = typeof rec.name === 'string' ? rec.name : '';
+    const lowerName = name.toLowerCase();
     const downloadUrl =
       typeof rec.browser_download_url === 'string' ? rec.browser_download_url : '';
-    if (name.toLowerCase().endsWith('.apk') && isTrustedUpdateUrl(downloadUrl)) {
-      apkAsset = rec;
-      break;
+    if (lowerName.endsWith('.apk') && isTrustedUpdateUrl(downloadUrl)) {
+      if (lowerName.includes('-debug.apk')) {
+        if (!fallbackDebugApk) fallbackDebugApk = rec;
+      } else {
+        apkAsset = rec;
+        break;
+      }
     }
   }
+  apkAsset = apkAsset ?? fallbackDebugApk;
 
   if (!apkAsset) return null;
 

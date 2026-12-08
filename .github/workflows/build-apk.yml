@@ -1,4 +1,4 @@
-name: Build Android APK & Auto-Update Release
+name: Build Android APK & AAB Release
 
 on:
   push:
@@ -8,12 +8,27 @@ on:
     tags:
       - 'v*.*.*'
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publicar pacote na aba GitHub Releases'
+        type: boolean
+        required: false
+        default: true
+      build_aab:
+        description: 'Gerar também Android App Bundle (.aab)'
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: write
 
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  build-apk:
+  build-android:
     runs-on: ubuntu-latest
 
     steps:
@@ -34,20 +49,20 @@ jobs:
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Compute release version
+      - name: Compute monotonic release version
         id: version
         shell: bash
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             APP_VERSION="${GITHUB_REF_NAME#v}"
             TAG_NAME="${GITHUB_REF_NAME}"
-            VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))
           else
             BASE_MM=$(node -p "const v = require('./package.json').version || '1.0.0'; v.split('.').slice(0,2).join('.')")
             APP_VERSION="${BASE_MM}.${GITHUB_RUN_NUMBER}"
             TAG_NAME="v${APP_VERSION}"
-            VERSION_CODE="${GITHUB_RUN_NUMBER}"
           fi
+          # Monotonic versionCode across both branch and tag builds to avoid Android downgrade errors
+          VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))
           echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
@@ -71,7 +86,9 @@ jobs:
         env:
           VITE_APP_VERSION: ${{ steps.version.outputs.app_version }}
           VITE_GITHUB_REPO: ${{ github.repository }}
-        run: npm run build
+        run: |
+          npm run build
+          test -f dist/index.html
 
       - name: Generate Capacitor Android project and native auto-updater
         env:
@@ -96,17 +113,22 @@ jobs:
             KS_DIR="${RUNNER_TEMP}/android-signing"
             mkdir -p "$KS_DIR"
             KS_PATH="${KS_DIR}/release.keystore"
-            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KS_PATH"
+            printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 --decode > "$KS_PATH"
             chmod 600 "$KS_PATH"
+            if ! keytool -list -keystore "$KS_PATH" -storepass:env KEYSTORE_PASS -alias "$KEY_ALIAS" >/dev/null 2>&1; then
+              echo "::error::Keystore ou alias inválido nos Secrets (ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS)." >&2
+              rm -f "$KS_PATH"
+              exit 1
+            fi
             echo "ANDROID_KEYSTORE_PATH=${KS_PATH}" >> "$GITHUB_ENV"
             echo "ANDROID_KEYSTORE_PASSWORD=${KEYSTORE_PASS}" >> "$GITHUB_ENV"
             echo "ANDROID_KEY_ALIAS=${KEY_ALIAS}" >> "$GITHUB_ENV"
             echo "ANDROID_KEY_PASSWORD=${KEY_PASS}" >> "$GITHUB_ENV"
             echo "build_mode=release" >> "$GITHUB_OUTPUT"
-            echo "Configured signed Release APK build using repository secrets."
+            echo "Configured signed Release APK & AAB build using repository secrets."
           else
             echo "build_mode=debug" >> "$GITHUB_OUTPUT"
-            echo "::warning::Signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) not fully configured. Building standard Debug APK for testing (no hardcoded credentials)."
+            echo "::warning::Signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) not fully configured. Building standard Debug APK/AAB for testing (no hardcoded credentials)."
           fi
 
       - name: Accept Android SDK licenses
@@ -116,53 +138,87 @@ jobs:
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
           fi
 
-      - name: Compile Android APK
+      - name: Compile Android APK and AAB
         working-directory: android
         env:
           BUILD_MODE: ${{ steps.signing.outputs.build_mode }}
+          INPUT_BUILD_AAB: ${{ inputs.build_aab }}
         run: |
           chmod +x ./gradlew
           if [ "$BUILD_MODE" = "release" ]; then
-            ./gradlew assembleRelease --no-daemon
+            if [ "${INPUT_BUILD_AAB:-true}" != "false" ]; then
+              ./gradlew assembleRelease bundleRelease --no-daemon
+            else
+              ./gradlew assembleRelease --no-daemon
+            fi
           else
-            ./gradlew assembleDebug --no-daemon
+            if [ "${INPUT_BUILD_AAB:-true}" != "false" ]; then
+              ./gradlew assembleDebug bundleDebug --no-daemon
+            else
+              ./gradlew assembleDebug --no-daemon
+            fi
           fi
 
-      - name: Package final APK
+      - name: Package final APK, AAB, and SHA-256 checksums
         shell: bash
         env:
           APP_VERSION: ${{ steps.version.outputs.app_version }}
           BUILD_MODE: ${{ steps.signing.outputs.build_mode }}
+          INPUT_BUILD_AAB: ${{ inputs.build_aab }}
         run: |
+          rm -rf release
           mkdir -p release
           if [ "$BUILD_MODE" = "release" ]; then
             APK_SOURCE="android/app/build/outputs/apk/release/app-release.apk"
             APK_TARGET="release/stranger-things-upside-down-v${APP_VERSION}.apk"
+            AAB_SOURCE="android/app/build/outputs/bundle/release/app-release.aab"
+            AAB_TARGET="release/stranger-things-upside-down-v${APP_VERSION}.aab"
           else
             APK_SOURCE="android/app/build/outputs/apk/debug/app-debug.apk"
             APK_TARGET="release/stranger-things-upside-down-v${APP_VERSION}-debug.apk"
+            AAB_SOURCE="android/app/build/outputs/bundle/debug/app-debug.aab"
+            AAB_TARGET="release/stranger-things-upside-down-v${APP_VERSION}-debug.aab"
           fi
-          if [ ! -f "$APK_SOURCE" ]; then
-            echo "Expected APK not found at ${APK_SOURCE}" >&2
+
+          if [ ! -s "$APK_SOURCE" ]; then
+            echo "Expected non-empty APK not found at ${APK_SOURCE}" >&2
             exit 1
           fi
           cp "$APK_SOURCE" "$APK_TARGET"
-          ls -lh "$APK_TARGET"
-          echo "apk_path=${APK_TARGET}" >> "$GITHUB_ENV"
 
-      - name: Upload APK build artifact
+          if [ "${INPUT_BUILD_AAB:-true}" != "false" ]; then
+            if [ ! -s "$AAB_SOURCE" ]; then
+              echo "Expected non-empty AAB not found at ${AAB_SOURCE}" >&2
+              exit 1
+            fi
+            cp "$AAB_SOURCE" "$AAB_TARGET"
+          fi
+
+          (
+            cd release
+            sha256sum *.apk $(ls *.aab 2>/dev/null || true) > SHA256SUMS.txt
+          )
+          ls -lh release
+          cat release/SHA256SUMS.txt
+
+      - name: Upload Android build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: stranger-things-upside-down-v${{ steps.version.outputs.app_version }}-${{ steps.signing.outputs.build_mode }}
-          path: ${{ env.apk_path }}
+          path: release/*
           retention-days: 30
 
       - name: Publish GitHub Release (enables automatic in-APK updates)
+        if: github.event_name != 'workflow_dispatch' || inputs.publish_release == true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag_name }}
           name: Stranger Things — The Upside Down ${{ steps.version.outputs.tag_name }}
+          body: |
+            Build Android **${{ steps.signing.outputs.build_mode }}** gerado automaticamente pelo GitHub Actions.
+            - Versão: `v${{ steps.version.outputs.app_version }}` (`versionCode ${{ steps.version.outputs.version_code }}`)
+            - Pacotes incluídos: `.apk` (instalação direta / atualização no app), `.aab` (Google Play) e `SHA256SUMS.txt`.
           generate_release_notes: true
           make_latest: true
           files: |
-            ${{ env.apk_path }}
+            release/*

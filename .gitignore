@@ -12,3 +12,4 @@ release/
 *.keystore
 *.jks
 *.apk
+*.aab

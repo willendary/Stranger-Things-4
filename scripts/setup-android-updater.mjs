@@ -4,7 +4,9 @@ import path from 'node:path';
 const APP_PACKAGE = 'com.hawkins.strangerthings.upsidedown';
 const PACKAGE_DIR = APP_PACKAGE.split('.').join(path.sep);
 const ROOT = process.cwd();
-const ANDROID_DIR = path.join(ROOT, 'android');
+const ANDROID_DIR = process.env.ANDROID_DIR
+  ? path.resolve(process.env.ANDROID_DIR)
+  : path.join(ROOT, 'android');
 
 if (!fs.existsSync(ANDROID_DIR)) {
   console.error('Diretório android/ não encontrado. Execute "npx cap add android" primeiro.');
@@ -12,10 +14,17 @@ if (!fs.existsSync(ANDROID_DIR)) {
 }
 
 const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-const appVersion = (process.env.APP_VERSION || pkgJson.version || '1.0.0').replace(/^[vV]/, '');
-const versionCode = Number.parseInt(process.env.ANDROID_VERSION_CODE || '1', 10) || 1;
+const rawAppVersion = (process.env.APP_VERSION || pkgJson.version || '1.0.0')
+  .trim()
+  .replace(/^[vV]/, '');
+const appVersion = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(rawAppVersion)
+  ? rawAppVersion
+  : '1.0.0';
+const parsedVersionCode = Number.parseInt(process.env.ANDROID_VERSION_CODE || '1', 10);
+const versionCode = Number.isInteger(parsedVersionCode) && parsedVersionCode > 0 ? parsedVersionCode : 1;
 
 const manifestPath = path.join(ANDROID_DIR, 'app', 'src', 'main', 'AndroidManifest.xml');
+const filePathsXmlPath = path.join(ANDROID_DIR, 'app', 'src', 'main', 'res', 'xml', 'file_paths.xml');
 const buildGradlePath = path.join(ANDROID_DIR, 'app', 'build.gradle');
 const proguardPath = path.join(ANDROID_DIR, 'app', 'proguard-rules.pro');
 const javaPackageRoot = path.join(ANDROID_DIR, 'app', 'src', 'main', 'java', PACKAGE_DIR);
@@ -38,6 +47,25 @@ for (const perm of requiredPermissions) {
   }
 }
 fs.writeFileSync(manifestPath, manifest, 'utf8');
+
+// 1b. Ensure FileProvider exposes app cache directory for downloaded APK installs
+if (fs.existsSync(filePathsXmlPath)) {
+  let filePathsXml = fs.readFileSync(filePathsXmlPath, 'utf8');
+  if (!filePathsXml.includes('<cache-path')) {
+    filePathsXml = filePathsXml.replace(
+      '</paths>',
+      '    <cache-path name="app_updates" path="." />\n</paths>'
+    );
+    fs.writeFileSync(filePathsXmlPath, filePathsXml, 'utf8');
+  }
+} else {
+  fs.mkdirSync(path.dirname(filePathsXmlPath), { recursive: true });
+  fs.writeFileSync(
+    filePathsXmlPath,
+    `<?xml version="1.0" encoding="utf-8"?>\n<paths xmlns:android="http://schemas.android.com/apk/res/android">\n    <external-path name="my_images" path="." />\n    <cache-path name="my_cache_images" path="." />\n</paths>\n`,
+    'utf8'
+  );
+}
 
 // 2. Patch app/build.gradle with versionCode, versionName, and conditional release signingConfigs
 let gradle = fs.readFileSync(buildGradlePath, 'utf8');
@@ -123,6 +151,12 @@ public class AppUpdaterPlugin extends Plugin {
     ));
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+
+    @Override
+    protected void handleOnDestroy() {
+        executor.shutdownNow();
+        super.handleOnDestroy();
+    }
 
     private boolean isTrustedUrl(String rawUrl) {
         try {
