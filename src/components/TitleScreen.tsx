@@ -11,7 +11,7 @@ interface TitleScreenProps {
   onContinue: () => void;
 }
 
-const TITLE_BG_SRC = '/src/assets/images/title_bg_1796693474878.jpg';
+const TITLE_BG_SRC = `${import.meta.env.BASE_URL}src/assets/images/title_bg_1796693474878.jpg`;
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   selectedChar,

@@ -20,6 +20,12 @@ RPG de ação e sobrevivência em Pixel Art HD (campanha de 7 capítulos, 8 mapa
    - Publica o arquivo `.apk` em **Releases** (e também nos **Artifacts** da aba **Actions**).
 3. Baixe o `.apk` diretamente da aba **Releases** no celular Android e instale.
 
+## Como publicar a URL online no GitHub Pages
+
+1. Depois de enviar o projeto para o GitHub, abra o repositório e acesse **Settings → Pages**.
+2. Em **Build and deployment → Source**, selecione **GitHub Actions**.
+3. O workflow `.github/workflows/deploy-pages.yml` publicará o jogo automaticamente na URL `https://SEU_USUARIO.github.io/SEU_REPOSITORIO/` a cada `git push` na branch `main`/`master` (ou manualmente na aba **Actions**).
+
 ## Atualização Automática no APK
 
 - A cada novo `git push` na branch `main` (ou ao criar uma tag como `v1.1.0`), o GitHub Actions gera automaticamente uma versão superior (ex.: `v1.0.1` → `v1.0.2`) e publica na aba **Releases**.
