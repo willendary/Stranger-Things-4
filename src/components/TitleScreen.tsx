@@ -1,0 +1,217 @@
+import React, { useEffect } from 'react';
+import { CHARACTER_ORDER, CHARACTERS } from '../game/characters';
+import { getPortraitDataUrl } from '../game/pixelArt';
+import type { CharacterId } from '../game/types';
+
+interface TitleScreenProps {
+  selectedChar: CharacterId;
+  onSelectChar: (id: CharacterId) => void;
+  hasSavedGame: boolean;
+  onStartNew: () => void;
+  onContinue: () => void;
+}
+
+const TITLE_BG_SRC = '/src/assets/images/title_bg_1796693474878.jpg';
+
+export const TitleScreen: React.FC<TitleScreenProps> = ({
+  selectedChar,
+  onSelectChar,
+  hasSavedGame,
+  onStartNew,
+  onContinue,
+}) => {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Enter' || e.code === 'Space') {
+        e.preventDefault();
+        if (hasSavedGame) {
+          onContinue();
+        } else {
+          onStartNew();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [hasSavedGame, onContinue, onStartNew]);
+
+  const activeDef = CHARACTERS[selectedChar];
+
+  return (
+    <main className="fixed inset-0 z-20 flex flex-col justify-between overflow-hidden bg-[#06060b]">
+      {/* Generated HD Pixel Art Key Art Backdrop */}
+      <img
+        src={TITLE_BG_SRC}
+        alt="Casa Creel em Hawkins sob uma tempestade rubra do Mundo Invertido"
+        referrerPolicy="no-referrer"
+        className="absolute inset-0 h-full w-full object-cover object-right md:object-center opacity-95 pointer-events-none select-none"
+      />
+
+      {/* Measured contrast scrim strictly preserving right-side Creel House focal art */}
+      <div
+        className="absolute inset-0 pointer-events-none"
+        style={{
+          background:
+            'linear-gradient(90deg, rgba(6,6,11,0.92) 0%, rgba(6,6,11,0.74) 44%, rgba(6,6,11,0.22) 72%, rgba(6,6,11,0.38) 100%)',
+        }}
+      />
+      <div
+        className="absolute inset-x-0 bottom-0 h-32 pointer-events-none"
+        style={{
+          background: 'linear-gradient(180deg, rgba(6,6,11,0) 0%, rgba(6,6,11,0.88) 100%)',
+        }}
+      />
+
+      {/* Left-third negative-space anchor: Title Emblem + Character Picker + Primary Actions */}
+      <div className="relative z-10 flex flex-1 flex-col justify-center px-6 py-8 sm:px-12 lg:px-16 max-w-xl">
+        {/* Bespoke Inline SVG Stranger Things-Inspired 1986 Title Lockup */}
+        <div className="mb-6">
+          <svg
+            viewBox="0 0 540 132"
+            className="w-full max-w-[440px] h-auto overflow-visible"
+            role="img"
+            aria-label="Stranger Things — The Upside Down"
+          >
+            <defs>
+              <filter id="stCrimsonGlow" x="-15%" y="-25%" width="130%" height="150%">
+                <feGaussianBlur stdDeviation="3.2" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+            </defs>
+            {/* Top crimson signature rule */}
+            <rect x="4" y="6" width="532" height="3.5" fill="#dc2626" filter="url(#stCrimsonGlow)" />
+            {/* STRANGER */}
+            <text
+              x="270"
+              y="58"
+              textAnchor="middle"
+              fontFamily="Cinzel, Georgia, serif"
+              fontWeight="700"
+              fontSize="52"
+              letterSpacing="5"
+              fill="#0b0609"
+              stroke="#ef4444"
+              strokeWidth="2.4"
+              paintOrder="stroke fill"
+              filter="url(#stCrimsonGlow)"
+            >
+              STRANGER
+            </text>
+            {/* Flanking bars + THINGS */}
+            <rect x="4" y="76" width="96" height="3" fill="#dc2626" filter="url(#stCrimsonGlow)" />
+            <text
+              x="270"
+              y="102"
+              textAnchor="middle"
+              fontFamily="Cinzel, Georgia, serif"
+              fontWeight="700"
+              fontSize="44"
+              letterSpacing="7"
+              fill="#0b0609"
+              stroke="#ef4444"
+              strokeWidth="2.2"
+              paintOrder="stroke fill"
+              filter="url(#stCrimsonGlow)"
+            >
+              THINGS
+            </text>
+            <rect x="440" y="76" width="96" height="3" fill="#dc2626" filter="url(#stCrimsonGlow)" />
+            {/* Subtitle */}
+            <text
+              x="270"
+              y="126"
+              textAnchor="middle"
+              fontFamily="Plus Jakarta Sans, sans-serif"
+              fontWeight="600"
+              fontSize="13.5"
+              letterSpacing="5.5"
+              fill="#e2d9d0"
+            >
+              THE UPSIDE DOWN · HAWKINS 1986
+            </text>
+          </svg>
+        </div>
+
+        {/* Character Selector Strip */}
+        <div className="mb-6">
+          <div className="mb-2 flex items-baseline justify-between gap-2 text-xs text-[#c7bdb4]">
+            <span className="font-semibold text-[#f5efe8]">{activeDef.name}</span>
+            <span>{activeDef.role}</span>
+          </div>
+          <div className="grid grid-cols-6 gap-2">
+            {CHARACTER_ORDER.map((id) => {
+              const char = CHARACTERS[id];
+              const active = selectedChar === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => onSelectChar(id)}
+                  aria-label={`Selecionar ${char.name}`}
+                  aria-pressed={active}
+                  className={`group relative flex flex-col items-center p-1.5 min-h-[56px] rounded-md border transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-[#ef4444] ${
+                    active
+                      ? 'border-[#ef4444] bg-[#2a0c14]/90'
+                      : 'border-[#302836] bg-[#100e17]/85 hover:border-[#6e404e]'
+                  }`}
+                >
+                  <img
+                    src={getPortraitDataUrl(id)}
+                    alt={char.name}
+                    className="h-9 w-9 rounded-sm pixel-canvas object-cover"
+                  />
+                  <span className="mt-1 text-[10px] font-medium text-[#e8dfd7] truncate max-w-full">
+                    {char.name.split(' ')[0]}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="mt-2 text-xs text-[#b7abb2] leading-relaxed">
+            Especial: <span className="text-[#f3d4d8] font-medium">{activeDef.specialName}</span> — {activeDef.specialDesc}
+          </p>
+        </div>
+
+        {/* Primary Menu Actions (<= 2 actions) */}
+        <div className="flex flex-wrap items-center gap-3">
+          {hasSavedGame ? (
+            <>
+              <button
+                type="button"
+                data-start="true"
+                onClick={onContinue}
+                className="min-h-[48px] px-7 py-3 rounded-md bg-[#dc2626] hover:bg-[#b91c1c] text-white font-semibold text-sm tracking-wide shadow-lg shadow-black/50 transition-colors active:scale-[0.98] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-white"
+              >
+                Continuar Campanha
+              </button>
+              <button
+                type="button"
+                onClick={onStartNew}
+                className="min-h-[48px] px-6 py-3 rounded-md bg-[#16131f] hover:bg-[#221c2f] border border-[#473545] text-[#f2ece4] font-semibold text-sm tracking-wide transition-colors active:scale-[0.98] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#ef4444]"
+              >
+                Novo Jogo
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              data-start="true"
+              onClick={onStartNew}
+              className="min-h-[48px] px-8 py-3 rounded-md bg-[#dc2626] hover:bg-[#b91c1c] text-white font-semibold text-sm tracking-wide shadow-lg shadow-black/50 transition-colors active:scale-[0.98] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-white"
+            >
+              Iniciar Campanha
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Flat, borderless single-line control hint in bottom safe margin */}
+      <div className="relative z-10 px-6 pb-4 sm:px-12 lg:px-16 text-xs text-[#b8aeb8] hud-text-stroke truncate">
+        WASD / Joystick Mover · Espaço / Botão Atacar · Shift Esquivar · Q Especial · E Interagir · P Pausa
+      </div>
+    </main>
+  );
+};

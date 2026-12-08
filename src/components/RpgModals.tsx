@@ -1,0 +1,768 @@
+import React, { useRef, useState } from 'react';
+import { CHARACTER_ORDER, CHARACTERS } from '../game/characters';
+import { GAME_MAPS, WORLD_MAP_NODES } from '../game/maps';
+import { getPortraitDataUrl } from '../game/pixelArt';
+import { computeCharacterStats } from '../game/rules';
+import { buildQuests, LORE_DOCUMENTS } from '../game/story';
+import type { CharacterId, MapId, RunSummarySnapshot, SaveGameData } from '../game/types';
+
+/* -------------------------------------------------------------------------- */
+/* 1. CHARACTERS & SKILL TREE MODAL                                           */
+/* -------------------------------------------------------------------------- */
+interface CharacterModalProps {
+  save: SaveGameData;
+  onSelectCharacter: (id: CharacterId) => void;
+  onUnlockSkill: (charId: CharacterId, skillId: string) => void;
+  onClose: () => void;
+}
+
+export const CharacterModal: React.FC<CharacterModalProps> = ({
+  save,
+  onSelectCharacter,
+  onUnlockSkill,
+  onClose,
+}) => {
+  const [inspectId, setInspectId] = useState<CharacterId>(save.activeCharacter);
+  const def = CHARACTERS[inspectId];
+  const prog = save.characterProgress[inspectId];
+  const stats = computeCharacterStats(inspectId, prog, save.inventory);
+  const isActive = save.activeCharacter === inspectId;
+
+  return (
+    <div
+      className="fixed inset-0 z-30 flex items-center justify-center p-3 sm:p-6"
+      style={{ backgroundColor: 'rgba(5, 4, 9, 0.84)' }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Personagens e Árvore de Evolução"
+    >
+      <div
+        className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-lg border border-[#612333] shadow-2xl shadow-black overflow-hidden"
+        style={{ backgroundColor: '#0e0b13' }}
+      >
+        <div className="flex items-center justify-between border-b border-[#2c1f2b] px-5 py-3.5">
+          <div>
+            <h2 className="font-display text-lg font-bold text-[#f7efe6]">
+              Equipe de Hawkins · Árvore de Evolução
+            </h2>
+            <p className="text-xs text-[#b7a9b2]">
+              Troque de personagem a qualquer momento e invista Pontos de Habilidade.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[44px] px-4 rounded-md bg-[#241b29] hover:bg-[#33263b] text-xs font-semibold text-white"
+          >
+            Fechar
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto game-scroll p-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Left: 6 Character Roster */}
+          <div className="lg:col-span-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-1 gap-2">
+            {CHARACTER_ORDER.map((id) => {
+              const c = CHARACTERS[id];
+              const p = save.characterProgress[id];
+              const selected = inspectId === id;
+              const playing = save.activeCharacter === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setInspectId(id)}
+                  className={`flex items-center gap-3 rounded-md border p-2.5 text-left transition-colors min-h-[60px] ${
+                    selected
+                      ? 'border-[#ef4444] bg-[#251018]'
+                      : 'border-[#292130] bg-[#14101c] hover:border-[#4f3444]'
+                  }`}
+                >
+                  <img
+                    src={getPortraitDataUrl(id)}
+                    alt={c.name}
+                    className="h-11 w-11 shrink-0 rounded-sm pixel-canvas object-cover"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-sm font-semibold text-[#f5efe8] truncate">{c.name}</span>
+                      <span className="font-mono-num text-xs text-[#fca5a5]">Nv.{p.level}</span>
+                    </div>
+                    <div className="text-[11px] text-[#afa1aa] truncate">
+                      {playing ? 'Em Campo' : c.weaponName}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Right: Stats + Skill Tree */}
+          <div className="lg:col-span-8 flex flex-col gap-5">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#29202e] pb-4">
+              <div className="flex items-center gap-3.5">
+                <img
+                  src={getPortraitDataUrl(inspectId)}
+                  alt={def.name}
+                  className="h-16 w-16 rounded-md border border-[#7f1d1d] pixel-canvas"
+                />
+                <div>
+                  <h3 className="font-display text-xl font-bold text-[#f7efe6]">{def.name}</h3>
+                  <div className="text-xs text-[#d6c2c8]">{def.role}</div>
+                  <div className="text-xs text-[#9c8c96] mt-0.5 font-mono-num">
+                    XP {prog.xp}/{prog.xpToNext} · Pontos Disponíveis: {prog.skillPoints}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={isActive}
+                onClick={() => onSelectCharacter(inspectId)}
+                className={`min-h-[44px] px-5 py-2 rounded-md text-sm font-semibold whitespace-nowrap ${
+                  isActive
+                    ? 'bg-[#1f2937] text-[#9ca3af] cursor-default'
+                    : 'bg-[#dc2626] hover:bg-[#b91c1c] text-white'
+                }`}
+              >
+                {isActive ? 'Personagem Ativo' : `Controlar ${def.name.split(' ')[0]}`}
+              </button>
+            </div>
+
+            {/* Attributes Grid */}
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5 text-center">
+              {[
+                { label: 'Vida', value: stats.maxHp },
+                { label: 'Energia', value: stats.maxEnergy },
+                { label: 'Ataque', value: stats.attack },
+                { label: 'Defesa', value: stats.defense },
+                { label: 'Veloc.', value: stats.speed },
+                { label: 'Crítico', value: `${Math.round(stats.critChance * 100)}%` },
+              ].map((s) => (
+                <div key={s.label} className="rounded-md bg-[#16121f] border border-[#2b2233] py-2 px-1">
+                  <div className="text-[11px] text-[#a698a3]">{s.label}</div>
+                  <div className="font-mono-num text-base font-bold text-[#f5efe8]">{s.value}</div>
+                </div>
+              ))}
+            </div>
+
+            {/* Special Ability Summary */}
+            <div className="rounded-md bg-[#1a1016] border border-[#4a1c28] p-3.5 text-xs">
+              <div className="font-semibold text-[#fda4af] mb-1">
+                Habilidade Especial: {def.specialName} (Recarga {stats.specialCooldown}s)
+              </div>
+              <p className="text-[#dfd2d7]">{def.specialDesc}</p>
+            </div>
+
+            {/* 3-Branch Skill Tree */}
+            <div>
+              <h4 className="text-sm font-semibold text-[#f5efe8] mb-2.5">
+                Árvore de Evolução ({prog.skillPoints} {prog.skillPoints === 1 ? 'ponto' : 'pontos'})
+              </h4>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {def.skills.map((skill) => {
+                  const rank = prog.unlockedSkills[skill.id] || 0;
+                  const maxed = rank >= skill.maxRank;
+                  const canBuy = !maxed && prog.skillPoints >= skill.cost;
+                  return (
+                    <div
+                      key={skill.id}
+                      className="flex flex-col justify-between rounded-md border border-[#302438] bg-[#14101c] p-3.5"
+                    >
+                      <div>
+                        <div className="flex items-baseline justify-between gap-2 mb-1">
+                          <span className="text-xs font-semibold text-[#f5efe8]">{skill.name}</span>
+                          <span className="font-mono-num text-[11px] text-[#fbbf24]">
+                            {rank}/{skill.maxRank}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#b5a7b0] leading-relaxed mb-3">
+                          {skill.description}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!canBuy}
+                        onClick={() => onUnlockSkill(inspectId, skill.id)}
+                        className={`min-h-[40px] w-full rounded text-xs font-semibold transition-colors ${
+                          maxed
+                            ? 'bg-[#172820] text-[#6ee7b7] cursor-default'
+                            : canBuy
+                            ? 'bg-[#dc2626] hover:bg-[#b91c1c] text-white'
+                            : 'bg-[#1d1826] text-[#786b76] cursor-not-allowed'
+                        }`}
+                      >
+                        {maxed ? 'Nível Máximo' : `Evoluir (${skill.cost} pt)`}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/* 2. INVENTORY & LORE DOCUMENTS MODAL                                        */
+/* -------------------------------------------------------------------------- */
+interface InventoryModalProps {
+  save: SaveGameData;
+  onUseItem: (itemId: string) => void;
+  onEquipItem: (itemId: string) => void;
+  onClose: () => void;
+}
+
+export const InventoryModal: React.FC<InventoryModalProps> = ({
+  save,
+  onUseItem,
+  onEquipItem,
+  onClose,
+}) => {
+  const [tab, setTab] = useState<'items' | 'docs'>('items');
+  const activeProg = save.characterProgress[save.activeCharacter];
+
+  return (
+    <div
+      className="fixed inset-0 z-30 flex items-center justify-center p-3 sm:p-6"
+      style={{ backgroundColor: 'rgba(5, 4, 9, 0.84)' }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Inventário e Documentos"
+    >
+      <div
+        className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-lg border border-[#612333] shadow-2xl shadow-black overflow-hidden"
+        style={{ backgroundColor: '#0e0b13' }}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2c1f2b] px-5 py-3.5">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setTab('items')}
+              className={`min-h-[40px] px-4 rounded-md text-xs font-semibold ${
+                tab === 'items' ? 'bg-[#dc2626] text-white' : 'bg-[#1a1422] text-[#c7b9c2]'
+              }`}
+            >
+              Mochila ({save.inventory.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('docs')}
+              className={`min-h-[40px] px-4 rounded-md text-xs font-semibold ${
+                tab === 'docs' ? 'bg-[#dc2626] text-white' : 'bg-[#1a1422] text-[#c7b9c2]'
+              }`}
+            >
+              Documentos ({save.collectedDocuments.length}/{Object.keys(LORE_DOCUMENTS).length})
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[44px] px-4 rounded-md bg-[#241b29] hover:bg-[#33263b] text-xs font-semibold text-white"
+          >
+            Fechar
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto game-scroll p-5">
+          {tab === 'items' ? (
+            <div className="space-y-3">
+              <div className="text-xs text-[#b5a7b0] mb-3">
+                Equipado em {CHARACTERS[save.activeCharacter].name}: Arma{' '}
+                <span className="text-[#f5efe8] font-semibold">{activeProg.equippedWeapon}</span> ·
+                Acessório{' '}
+                <span className="text-[#f5efe8] font-semibold">{activeProg.equippedAccessory}</span>
+              </div>
+              {save.inventory.length === 0 ? (
+                <p className="text-sm text-[#9c8c96] py-8 text-center">
+                  Sua mochila está vazia. Explore baús em Hawkins para encontrar suprimentos.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {save.inventory.map((item) => {
+                    const equipped =
+                      item.name === activeProg.equippedWeapon ||
+                      item.name === activeProg.equippedAccessory;
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex flex-col justify-between rounded-md border border-[#2d2233] bg-[#15111d] p-3.5"
+                      >
+                        <div>
+                          <div className="flex items-baseline justify-between gap-2 mb-1">
+                            <span className="text-sm font-semibold text-[#f5efe8]">
+                              {item.name}
+                            </span>
+                            <span className="font-mono-num text-xs text-[#fbbf24]">
+                              x{item.quantity}
+                            </span>
+                          </div>
+                          <p className="text-xs text-[#b3a5ae] leading-relaxed mb-3">
+                            {item.description}
+                          </p>
+                        </div>
+                        {item.category === 'consumable' && (
+                          <button
+                            type="button"
+                            onClick={() => onUseItem(item.id)}
+                            className="min-h-[40px] w-full rounded bg-[#dc2626] hover:bg-[#b91c1c] text-xs font-semibold text-white"
+                          >
+                            Usar Agora
+                          </button>
+                        )}
+                        {item.category === 'equipment' && (
+                          <button
+                            type="button"
+                            disabled={equipped}
+                            onClick={() => onEquipItem(item.id)}
+                            className={`min-h-[40px] w-full rounded text-xs font-semibold ${
+                              equipped
+                                ? 'bg-[#172820] text-[#6ee7b7]'
+                                : 'bg-[#2a2038] hover:bg-[#3a2c4d] text-white'
+                            }`}
+                          >
+                            {equipped ? 'Equipado' : 'Equipar'}
+                          </button>
+                        )}
+                        {item.category === 'key' && (
+                          <div className="text-[11px] text-[#93c5fd] font-medium">
+                            Item-Chave da Campanha
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {save.collectedDocuments.length === 0 ? (
+                <p className="text-sm text-[#9c8c96] py-8 text-center">
+                  Nenhum documento encontrado ainda. Fale com Robin em Hawkins ou explore a Escola e a Casa Creel.
+                </p>
+              ) : (
+                save.collectedDocuments.map((docId) => {
+                  const doc = LORE_DOCUMENTS[docId];
+                  if (!doc) return null;
+                  return (
+                    <article
+                      key={doc.id}
+                      className="rounded-md border border-[#3a2a33] bg-[#151018] p-4"
+                    >
+                      <div className="text-[11px] text-[#d6b38c] mb-0.5">
+                        {doc.location} · {doc.date}
+                      </div>
+                      <h3 className="font-display text-base font-bold text-[#f7efe6] mb-1.5">
+                        {doc.title}
+                      </h3>
+                      <p className="text-xs leading-relaxed text-[#d7cad0]">{doc.body}</p>
+                      {doc.hint && (
+                        <div className="mt-2.5 text-xs font-semibold text-[#fda4af]">
+                          {doc.hint}
+                        </div>
+                      )}
+                    </article>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/* 3. WORLD MAP & QUESTS MODAL                                                */
+/* -------------------------------------------------------------------------- */
+interface WorldMapModalProps {
+  save: SaveGameData;
+  onFastTravel: (mapId: MapId) => void;
+  onClose: () => void;
+}
+
+export const WorldMapModal: React.FC<WorldMapModalProps> = ({ save, onFastTravel, onClose }) => {
+  const quests = buildQuests(
+    save.flags,
+    save.solvedPuzzles,
+    save.defeatedBosses,
+    save.collectedDocuments
+  );
+
+  return (
+    <div
+      className="fixed inset-0 z-30 flex items-center justify-center p-3 sm:p-6"
+      style={{ backgroundColor: 'rgba(5, 4, 9, 0.84)' }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Mapa de Hawkins e Missões"
+    >
+      <div
+        className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-lg border border-[#612333] shadow-2xl shadow-black overflow-hidden"
+        style={{ backgroundColor: '#0e0b13' }}
+      >
+        <div className="flex items-center justify-between border-b border-[#2c1f2b] px-5 py-3.5">
+          <div>
+            <h2 className="font-display text-lg font-bold text-[#f7efe6]">
+              Mapa de Hawkins & Diário de Campanha
+            </h2>
+            <p className="text-xs text-[#b7a9b2]">
+              Clique em qualquer região já descoberta para viagem rápida via Checkpoint.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[44px] px-4 rounded-md bg-[#241b29] hover:bg-[#33263b] text-xs font-semibold text-white"
+          >
+            Fechar
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto game-scroll p-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Interconnected 8-Map Graph */}
+          <div className="lg:col-span-7 rounded-md border border-[#2d2336] bg-[#0a0912] p-3 relative min-h-[280px]">
+            <svg viewBox="0 0 100 100" className="w-full h-[270px] sm:h-[320px]">
+              {/* Connection lines */}
+              {WORLD_MAP_NODES.map((node) =>
+                node.connections.map((targetId) => {
+                  const target = WORLD_MAP_NODES.find((n) => n.id === targetId);
+                  if (!target || node.id > targetId) return null;
+                  const isUpside = node.id === 'upside_down' || targetId === 'upside_down';
+                  return (
+                    <line
+                      key={`${node.id}-${targetId}`}
+                      x1={node.xPct}
+                      y1={node.yPct}
+                      x2={target.xPct}
+                      y2={target.yPct}
+                      stroke={isUpside ? '#9f1239' : '#3b324a'}
+                      strokeWidth="0.9"
+                      strokeDasharray={isUpside ? '2,1.5' : undefined}
+                    />
+                  );
+                })
+              )}
+            </svg>
+
+            {/* Interactive Map Node Buttons */}
+            {WORLD_MAP_NODES.map((node) => {
+              const mapDef = GAME_MAPS[node.id];
+              const discovered = save.discoveredMaps.includes(node.id);
+              const isHere = save.currentMap === node.id;
+              return (
+                <button
+                  key={node.id}
+                  type="button"
+                  disabled={!discovered || isHere}
+                  onClick={() => onFastTravel(node.id)}
+                  style={{
+                    left: `${node.xPct}%`,
+                    top: `${node.yPct}%`,
+                    transform: 'translate(-50%, -50%)',
+                  }}
+                  className={`absolute px-2.5 py-1.5 rounded text-[11px] font-semibold border whitespace-nowrap transition-transform ${
+                    isHere
+                      ? 'bg-[#dc2626] border-[#fecdd3] text-white z-10'
+                      : discovered
+                      ? 'bg-[#1a1524] border-[#614a6e] text-[#f2ece4] hover:border-[#ef4444]'
+                      : 'bg-[#100e17] border-[#251f2e] text-[#6b6070] cursor-not-allowed'
+                  }`}
+                >
+                  {discovered ? mapDef.name.split('—')[0].trim() : '???'}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Quests List */}
+          <div className="lg:col-span-5 space-y-2.5 max-h-[360px] overflow-y-auto game-scroll pr-1">
+            {quests.map((q) => {
+              const done = q.objectives.every((o) => o.completed);
+              return (
+                <div
+                  key={q.id}
+                  className={`rounded-md border p-3 ${
+                    done
+                      ? 'border-[#1d4032] bg-[#0e1a16]'
+                      : 'border-[#332433] bg-[#15101b]'
+                  }`}
+                >
+                  <div className="flex items-baseline justify-between gap-2 mb-1">
+                    <span className="text-xs font-bold text-[#f7efe6]">{q.title}</span>
+                    <span className="text-[11px] text-[#a798a3]">
+                      {done ? 'Concluída' : q.type === 'main' ? 'Principal' : 'Secundária'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#b8abb4] mb-2">{q.summary}</p>
+                  <ul className="space-y-1">
+                    {q.objectives.map((o) => (
+                      <li
+                        key={o.id}
+                        className={`text-[11px] ${
+                          o.completed ? 'text-[#6ee7b7] line-through' : 'text-[#fde68a]'
+                        }`}
+                      >
+                        {o.completed ? '✓ ' : '• '}
+                        {o.text}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/* 4. PAUSE, VICTORY & GAME OVER MODALS                                       */
+/* -------------------------------------------------------------------------- */
+interface PauseModalProps {
+  save: SaveGameData;
+  appVersion: string;
+  checkingUpdate: boolean;
+  updateFeedback: string | null;
+  hasAvailableUpdate: boolean;
+  onCheckUpdates: () => void;
+  onResume: () => void;
+  onExportJson: () => void;
+  onImportJson: (raw: string) => void;
+  onRestart: () => void;
+  onReturnTitle: () => void;
+}
+
+export const PauseModal: React.FC<PauseModalProps> = ({
+  save,
+  appVersion,
+  checkingUpdate,
+  updateFeedback,
+  hasAvailableUpdate,
+  onCheckUpdates,
+  onResume,
+  onExportJson,
+  onImportJson,
+  onRestart,
+  onReturnTitle,
+}) => {
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onImportJson(reader.result);
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center p-4"
+      style={{ backgroundColor: 'rgba(5, 4, 9, 0.84)' }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Jogo Pausado"
+    >
+      <div
+        className="w-full max-w-md rounded-lg border border-[#7f1d1d] p-6 shadow-2xl shadow-black"
+        style={{ backgroundColor: '#100c14' }}
+      >
+        <h2 className="font-display text-2xl font-bold text-[#f7efe6] text-center mb-1">
+          Pausado
+        </h2>
+        <p className="text-xs text-[#b8abb4] text-center mb-5">
+          {GAME_MAPS[save.currentMap].name} · Capítulo {save.chapter} ·{' '}
+          <span className="font-mono-num text-[#d8cbd3]">v{appVersion}</span>
+        </p>
+
+        <div className="grid grid-cols-3 gap-2 mb-5 text-center">
+          <div className="rounded bg-[#171220] border border-[#2c2234] py-2">
+            <div className="text-[10px] text-[#a698a3]">Inimigos</div>
+            <div className="font-mono-num text-base font-bold text-white">
+              {save.stats.enemiesDefeated}
+            </div>
+          </div>
+          <div className="rounded bg-[#171220] border border-[#2c2234] py-2">
+            <div className="text-[10px] text-[#a698a3]">Mapas</div>
+            <div className="font-mono-num text-base font-bold text-white">
+              {save.discoveredMaps.length}/8
+            </div>
+          </div>
+          <div className="rounded bg-[#171220] border border-[#2c2234] py-2">
+            <div className="text-[10px] text-[#a698a3]">Pontos</div>
+            <div className="font-mono-num text-base font-bold text-[#fde68a]">
+              {save.stats.score}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-2.5">
+          <button
+            type="button"
+            onClick={onResume}
+            className="min-h-[46px] w-full rounded-md bg-[#dc2626] hover:bg-[#b91c1c] text-white text-sm font-semibold"
+          >
+            Retomar Jogo
+          </button>
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={onExportJson}
+              className="min-h-[44px] rounded-md border border-[#3a2c40] bg-[#17121f] hover:bg-[#221b2e] text-xs font-semibold text-[#f2ece4]"
+            >
+              Exportar Save JSON
+            </button>
+            <button
+              type="button"
+              onClick={() => fileRef.current?.click()}
+              className="min-h-[44px] rounded-md border border-[#3a2c40] bg-[#17121f] hover:bg-[#221b2e] text-xs font-semibold text-[#f2ece4]"
+            >
+              Importar Save JSON
+            </button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={handleFileChange}
+              className="hidden"
+            />
+          </div>
+          <button
+            type="button"
+            disabled={checkingUpdate}
+            onClick={onCheckUpdates}
+            className={`min-h-[44px] w-full rounded-md border text-xs font-semibold transition-colors ${
+              hasAvailableUpdate
+                ? 'border-[#f59e0b] bg-[#2a1a0c] hover:bg-[#3a2410] text-[#fde68a]'
+                : 'border-[#3a2c40] bg-[#17121f] hover:bg-[#221b2e] text-[#f2ece4]'
+            }`}
+          >
+            {checkingUpdate
+              ? 'Verificando Atualizações...'
+              : hasAvailableUpdate
+              ? 'Instalar Atualização Disponível'
+              : 'Verificar Atualizações'}
+          </button>
+          {updateFeedback && (
+            <p className="text-[11px] text-center text-[#d6c9d2] leading-snug px-1">
+              {updateFeedback}
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={onRestart}
+            className="min-h-[44px] w-full rounded-md border border-[#3a2c40] bg-[#17121f] hover:bg-[#221b2e] text-sm font-semibold text-[#f2ece4]"
+          >
+            Reiniciar Campanha
+          </button>
+          <button
+            type="button"
+            onClick={onReturnTitle}
+            className="min-h-[44px] w-full rounded-md text-xs font-medium text-[#b8abb4] hover:text-white"
+          >
+            Voltar ao Menu Principal
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+interface GameOverModalProps {
+  summary: RunSummarySnapshot;
+  onRetry: () => void;
+  onReturnTitle: () => void;
+}
+
+export const GameOverModal: React.FC<GameOverModalProps> = ({
+  summary,
+  onRetry,
+  onReturnTitle,
+}) => {
+  const isVictory = summary.outcome === 'victory';
+  const mins = Math.floor(summary.elapsedSeconds / 60);
+  const secs = summary.elapsedSeconds % 60;
+  const timeFmt = `${mins}m ${String(secs).padStart(2, '0')}s`;
+
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center p-4"
+      style={{ backgroundColor: 'rgba(5, 4, 9, 0.88)' }}
+      role="dialog"
+      aria-modal="true"
+      aria-label={isVictory ? 'Vitória — Fenda Selada' : 'Fim de Jogo'}
+    >
+      <div
+        className={`w-full max-w-md rounded-lg border p-6 shadow-2xl shadow-black ${
+          isVictory ? 'border-[#f59e0b]' : 'border-[#9f1239]'
+        }`}
+        style={{ backgroundColor: '#100b13' }}
+      >
+        <h2
+          className={`font-display text-2xl font-bold text-center mb-1 ${
+            isVictory ? 'text-[#fde68a]' : 'text-[#fca5a5]'
+          }`}
+        >
+          {isVictory ? 'Hawkins Foi Salva!' : 'Consumido Pelo Mundo Invertido'}
+        </h2>
+        <p className="text-xs text-[#c7b9c2] text-center mb-5">
+          {isVictory
+            ? 'Vecna caiu e a grande fenda sob a Casa Creel foi selada.'
+            : `${summary.characterName} (Nv.${summary.characterLevel}) tombou no Capítulo ${summary.chapterReached}.`}
+        </p>
+
+        <div className="grid grid-cols-3 gap-2.5 mb-5 text-center">
+          <div className="rounded bg-[#181220] border border-[#2d2236] py-2.5 px-1">
+            <div className="text-[10px] text-[#a698a3]">
+              {isVictory ? 'Tempo' : 'Capítulo'}
+            </div>
+            <div className="font-mono-num text-base font-bold text-white">
+              {isVictory ? timeFmt : `${summary.chapterReached}/7`}
+            </div>
+          </div>
+          <div className="rounded bg-[#181220] border border-[#2d2236] py-2.5 px-1">
+            <div className="text-[10px] text-[#a698a3]">Criaturas</div>
+            <div className="font-mono-num text-base font-bold text-white">
+              {summary.enemiesDefeated}
+            </div>
+          </div>
+          <div className="rounded bg-[#181220] border border-[#2d2236] py-2.5 px-1">
+            <div className="text-[10px] text-[#a698a3]">Pontuação</div>
+            <div className="font-mono-num text-base font-bold text-[#fde68a]">
+              {summary.score}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-2.5">
+          <button
+            type="button"
+            data-start="true"
+            onClick={onRetry}
+            className="min-h-[48px] w-full rounded-md bg-[#dc2626] hover:bg-[#b91c1c] text-white text-sm font-semibold"
+          >
+            {isVictory ? 'Jogar Novamente' : 'Tentar Novamente no Checkpoint'}
+          </button>
+          <button
+            type="button"
+            onClick={onReturnTitle}
+            className="min-h-[44px] w-full rounded-md border border-[#3a2c40] bg-[#17121f] hover:bg-[#221b2e] text-xs font-semibold text-[#e6dce3]"
+          >
+            Voltar ao Menu Principal
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,699 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { DialogueModal, DocumentModal, PuzzleModal } from './components/DialogueAndPuzzleModal';
+import { GameHud } from './components/GameHud';
+import {
+  CharacterModal,
+  GameOverModal,
+  InventoryModal,
+  PauseModal,
+  WorldMapModal,
+} from './components/RpgModals';
+import { TitleScreen } from './components/TitleScreen';
+import { UpdateModal } from './components/UpdateModal';
+import { synthAudio } from './game/audio';
+import {
+  type AppUpdateInfo,
+  checkForAppUpdate,
+  getAppVersion,
+  getConfiguredGitHubRepo,
+} from './game/updater';
+import { CHARACTERS } from './game/characters';
+import { type HudSnapshot, StrangerThingsEngine } from './game/engine';
+import { GAME_MAPS } from './game/maps';
+import {
+  addItemToInventory,
+  computeCharacterStats,
+  consumeInventoryItem,
+  createNewSaveData,
+  parseSaveData,
+  SAVE_STORAGE_KEY,
+  serializeSaveData,
+  unlockSkillNode,
+} from './game/rules';
+import { DIALOGUES } from './game/story';
+import type {
+  CharacterId,
+  GameScreenState,
+  MapId,
+  PuzzleId,
+  RunSummarySnapshot,
+  SaveGameData,
+} from './game/types';
+
+type ActiveOverlay =
+  | null
+  | { type: 'dialogue'; id: string }
+  | { type: 'document'; id: string }
+  | { type: 'puzzle'; id: PuzzleId }
+  | { type: 'characters' }
+  | { type: 'inventory' }
+  | { type: 'worldmap' };
+
+function loadStoredSave(): SaveGameData | null {
+  try {
+    const raw = localStorage.getItem(SAVE_STORAGE_KEY);
+    if (!raw) return null;
+    return parseSaveData(raw);
+  } catch {
+    return null;
+  }
+}
+
+export default function App() {
+  const initialStored = useRef<SaveGameData | null>(loadStoredSave());
+  const autostart =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('autostart') === '1';
+
+  const [screenState, setScreenState] = useState<GameScreenState>(autostart ? 'playing' : 'title');
+  const [selectedTitleChar, setSelectedTitleChar] = useState<CharacterId>(
+    initialStored.current?.activeCharacter || 'eleven'
+  );
+  const [saveData, setSaveData] = useState<SaveGameData>(
+    () => initialStored.current || createNewSaveData('eleven')
+  );
+  const [hasSavedGame, setHasSavedGame] = useState<boolean>(Boolean(initialStored.current));
+  const [hud, setHud] = useState<HudSnapshot | null>(null);
+  const [overlay, setOverlay] = useState<ActiveOverlay>(null);
+  const [notice, setNotice] = useState<{ text: string; tone: 'info' | 'warning' | 'success' } | null>(
+    null
+  );
+  const [muted, setMuted] = useState<boolean>(false);
+  const [runSummary, setRunSummary] = useState<RunSummarySnapshot | null>(null);
+  const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
+  const [showUpdateModal, setShowUpdateModal] = useState<boolean>(false);
+  const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
+  const [updateFeedback, setUpdateFeedback] = useState<string | null>(null);
+
+  const appVersion = getAppVersion();
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const engineRef = useRef<StrangerThingsEngine | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
+  const screenStateRef = useRef<GameScreenState>(screenState);
+  const overlayRef = useRef<ActiveOverlay>(overlay);
+
+  screenStateRef.current = screenState;
+  overlayRef.current = overlay;
+
+  // Mirror game state to document.body.dataset.state
+  useEffect(() => {
+    document.body.dataset.state = screenState;
+  }, [screenState]);
+
+  // Silent background auto-update check on launch when built from GitHub Actions
+  useEffect(() => {
+    if (!getConfiguredGitHubRepo()) return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      const result = await checkForAppUpdate();
+      if (cancelled) return;
+      if (result.status === 'available' && result.latest) {
+        setAvailableUpdate(result.latest);
+        if (screenStateRef.current === 'title') {
+          setShowUpdateModal(true);
+        }
+      }
+    }, 2400);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  const showNotice = useCallback((text: string, tone: 'info' | 'warning' | 'success' = 'info') => {
+    setNotice({ text, tone });
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      setNotice(null);
+    }, 3600);
+  }, []);
+
+  // Mount Canvas & Simulation Engine ONCE (decoupled from React HUD re-renders)
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const engine = new StrangerThingsEngine(canvas, saveData, {
+      onHudUpdate: (nextHud) => setHud(nextHud),
+      onOpenDialogue: (dialogueId) => {
+        engine.setPaused(true);
+        setOverlay({ type: 'dialogue', id: dialogueId });
+      },
+      onOpenPuzzle: (puzzleId) => {
+        engine.setPaused(true);
+        setOverlay({ type: 'puzzle', id: puzzleId });
+      },
+      onOpenDocument: (docId) => {
+        engine.setPaused(true);
+        setOverlay({ type: 'document', id: docId });
+      },
+      onNotice: (msg, tone) => showNotice(msg, tone || 'info'),
+      onSaveChanged: (updated) => {
+        setSaveData(updated);
+        setHasSavedGame(true);
+      },
+      onGameOver: (summary) => {
+        engine.setPaused(true);
+        setOverlay(null);
+        setRunSummary(summary);
+        setScreenState('gameover');
+      },
+      onPauseRequest: () => {
+        if (overlayRef.current) {
+          setOverlay(null);
+          engine.setPaused(false);
+          return;
+        }
+        if (screenStateRef.current === 'playing') {
+          engine.setPaused(true);
+          setScreenState('paused');
+        } else if (screenStateRef.current === 'paused') {
+          engine.setPaused(false);
+          setScreenState('playing');
+        }
+      },
+    });
+
+    engineRef.current = engine;
+    engine.start(!autostart);
+
+    return () => {
+      engine.destroy();
+      engineRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Additional RPG modal keyboard shortcuts (I = Inventory, C = Characters, Tab = World Map, M = Mute)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (screenStateRef.current !== 'playing') return;
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+
+      if (e.code === 'KeyM') {
+        setMuted((prev) => {
+          const next = !prev;
+          synthAudio.setMuted(next);
+          return next;
+        });
+        return;
+      }
+
+      if (e.code === 'KeyI') {
+        e.preventDefault();
+        if (overlayRef.current?.type === 'inventory') {
+          setOverlay(null);
+          engineRef.current?.setPaused(false);
+        } else {
+          engineRef.current?.setPaused(true);
+          setOverlay({ type: 'inventory' });
+        }
+      } else if (e.code === 'KeyC') {
+        e.preventDefault();
+        if (overlayRef.current?.type === 'characters') {
+          setOverlay(null);
+          engineRef.current?.setPaused(false);
+        } else {
+          engineRef.current?.setPaused(true);
+          setOverlay({ type: 'characters' });
+        }
+      } else if (e.code === 'Tab') {
+        e.preventDefault();
+        if (overlayRef.current?.type === 'worldmap') {
+          setOverlay(null);
+          engineRef.current?.setPaused(false);
+        } else {
+          engineRef.current?.setPaused(true);
+          setOverlay({ type: 'worldmap' });
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const enterPlaying = useCallback((nextSave: SaveGameData, reloadMap: boolean) => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    synthAudio.unlock();
+    setSaveData(nextSave);
+    setOverlay(null);
+    setRunSummary(null);
+    document.body.dataset.state = 'playing';
+    setScreenState('playing');
+    const engine = engineRef.current;
+    if (engine) {
+      engine.setTitleMode(false);
+      engine.applySave(nextSave, reloadMap);
+      engine.setPaused(false);
+      engine.persistAutoSave();
+    }
+  }, []);
+
+  const handleStartNew = useCallback(() => {
+    const fresh = createNewSaveData(selectedTitleChar);
+    enterPlaying(fresh, true);
+    showNotice('Capítulo 1 iniciado — Fale com Robin Buckley na Praça de Hawkins.', 'info');
+  }, [enterPlaying, selectedTitleChar, showNotice]);
+
+  const handleContinue = useCallback(() => {
+    const loaded = loadStoredSave() || saveData;
+    enterPlaying(loaded, true);
+    showNotice(`Campanha retomada em ${GAME_MAPS[loaded.currentMap].name}.`, 'info');
+  }, [enterPlaying, saveData, showNotice]);
+
+  const handleCloseOverlay = useCallback(() => {
+    setOverlay(null);
+    engineRef.current?.setPaused(false);
+  }, []);
+
+  const handleDialogueComplete = useCallback(
+    (dialogueId: string) => {
+      const seq = DIALOGUES[dialogueId];
+      const engine = engineRef.current;
+      if (seq && engine) {
+        const snap = engine.getSaveSnapshot();
+        const nextFlags = { ...snap.flags };
+        if (seq.onCompleteFlag) nextFlags[seq.onCompleteFlag] = true;
+
+        let nextInv = snap.inventory;
+        if (seq.grantItemId && !snap.flags[`granted_${dialogueId}`]) {
+          nextInv = addItemToInventory(nextInv, seq.grantItemId, 1);
+          nextFlags[`granted_${dialogueId}`] = true;
+        }
+
+        let nextDocs = snap.collectedDocuments;
+        if (seq.grantDocumentId && !nextDocs.includes(seq.grantDocumentId)) {
+          nextDocs = [...nextDocs, seq.grantDocumentId];
+        }
+
+        const nextSave: SaveGameData = {
+          ...snap,
+          flags: nextFlags,
+          inventory: nextInv,
+          collectedDocuments: nextDocs,
+          chapter: Math.max(snap.chapter, seq.advanceChapter || snap.chapter),
+        };
+        setSaveData(nextSave);
+        engine.applySave(nextSave, false);
+        engine.persistAutoSave();
+        showNotice(`Objetivo atualizado: ${seq.title}`, 'success');
+      }
+      setOverlay(null);
+      engineRef.current?.setPaused(false);
+    },
+    [showNotice]
+  );
+
+  const handlePuzzleSolved = useCallback(
+    (puzzleId: PuzzleId) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const snap = engine.getSaveSnapshot();
+      const nextSolved = snap.solvedPuzzles.includes(puzzleId)
+        ? snap.solvedPuzzles
+        : [...snap.solvedPuzzles, puzzleId];
+      const nextFlags = { ...snap.flags };
+      let nextInv = snap.inventory;
+      let nextChapter = snap.chapter;
+      let msg = 'Enigma resolvido!';
+
+      if (puzzleId === 'school_lock') {
+        nextFlags.school_lock_solved = true;
+        nextInv = addItemToInventory(nextInv, 'walkman_tape', 1);
+        nextChapter = Math.max(nextChapter, 3);
+        msg = 'Arquivo da Escola aberto! Siga para a Casa Creel a oeste de Hawkins.';
+      } else if (puzzleId === 'creel_clock') {
+        nextFlags.creel_clock_solved = true;
+        nextChapter = Math.max(nextChapter, 4);
+        msg = 'Relógio Creel alinhado! A fenda do Cemitério enfraqueceu e o Laboratório aguarda.';
+      } else if (puzzleId === 'lab_terminal') {
+        nextFlags.lab_terminal_solved = true;
+        nextInv = addItemToInventory(nextInv, 'lab_keycard', 1);
+        nextChapter = Math.max(nextChapter, 5);
+        msg = 'Terminal NINA desbloqueado! O elevador para os Túneis Subterrâneos está aberto!';
+      }
+
+      const nextSave: SaveGameData = {
+        ...snap,
+        solvedPuzzles: nextSolved,
+        flags: nextFlags,
+        inventory: nextInv,
+        chapter: nextChapter,
+        stats: {
+          ...snap.stats,
+          score: snap.stats.score + 450,
+          bestScore: Math.max(snap.stats.bestScore, snap.stats.score + 450),
+        },
+      };
+      setSaveData(nextSave);
+      engine.applySave(nextSave, false);
+      engine.persistAutoSave();
+      setOverlay(null);
+      engine.setPaused(false);
+      showNotice(msg, 'success');
+    },
+    [showNotice]
+  );
+
+  const handleSelectCharacter = useCallback(
+    (charId: CharacterId) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const snap = engine.getSaveSnapshot();
+      const stats = computeCharacterStats(charId, snap.characterProgress[charId], snap.inventory);
+      const nextSave: SaveGameData = {
+        ...snap,
+        activeCharacter: charId,
+        playerHp: stats.maxHp,
+        playerEnergy: stats.maxEnergy,
+      };
+      setSaveData(nextSave);
+      engine.applySave(nextSave, false);
+      engine.persistAutoSave();
+      showNotice(`${CHARACTERS[charId].name} assumiu a liderança!`, 'info');
+    },
+    [showNotice]
+  );
+
+  const handleUnlockSkill = useCallback(
+    (charId: CharacterId, skillId: string) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const snap = engine.getSaveSnapshot();
+      const res = unlockSkillNode(charId, snap.characterProgress[charId], skillId);
+      if (!res.success) return;
+      const nextSave: SaveGameData = {
+        ...snap,
+        characterProgress: {
+          ...snap.characterProgress,
+          [charId]: res.next,
+        },
+      };
+      synthAudio.playSfx('level_up');
+      setSaveData(nextSave);
+      engine.applySave(nextSave, false);
+      engine.persistAutoSave();
+    },
+    []
+  );
+
+  const handleUseItem = useCallback(
+    (itemId: string) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const snap = engine.getSaveSnapshot();
+      const stats = computeCharacterStats(
+        snap.activeCharacter,
+        snap.characterProgress[snap.activeCharacter],
+        snap.inventory
+      );
+      const res = consumeInventoryItem(
+        snap.inventory,
+        itemId,
+        snap.playerHp,
+        stats.maxHp,
+        snap.playerEnergy,
+        stats.maxEnergy
+      );
+      if (!res.used) return;
+
+      const nextSave: SaveGameData = {
+        ...snap,
+        inventory: res.inventory,
+        playerHp: res.hp,
+        playerEnergy: res.energy,
+      };
+      setSaveData(nextSave);
+      engine.applySave(nextSave, false);
+      engine.healAndClearCurse(res.hp, res.energy, res.clearsCurse);
+      showNotice('Suprimento utilizado!', 'success');
+    },
+    [showNotice]
+  );
+
+  const handleEquipItem = useCallback(
+    (itemId: string) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const snap = engine.getSaveSnapshot();
+      const item = snap.inventory.find((i) => i.id === itemId && i.category === 'equipment');
+      if (!item) return;
+      const cid = snap.activeCharacter;
+      const prog = snap.characterProgress[cid];
+      const nextProg = {
+        ...prog,
+        equippedWeapon: item.slot === 'weapon' ? item.name : prog.equippedWeapon,
+        equippedAccessory: item.slot === 'accessory' ? item.name : prog.equippedAccessory,
+      };
+      const nextSave: SaveGameData = {
+        ...snap,
+        characterProgress: {
+          ...snap.characterProgress,
+          [cid]: nextProg,
+        },
+      };
+      synthAudio.playSfx('pickup');
+      setSaveData(nextSave);
+      engine.applySave(nextSave, false);
+      engine.persistAutoSave();
+      showNotice(`${item.name} equipado em ${CHARACTERS[cid].name}.`, 'success');
+    },
+    [showNotice]
+  );
+
+  const handleFastTravel = useCallback((mapId: MapId) => {
+    setOverlay(null);
+    engineRef.current?.setPaused(false);
+    engineRef.current?.travelToMap(mapId);
+  }, []);
+
+  const handleExportJson = useCallback(() => {
+    const snap = engineRef.current?.getSaveSnapshot() || saveData;
+    const blob = new Blob([serializeSaveData(snap)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `stranger-things-hawkins-save.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showNotice('Arquivo de save JSON exportado.', 'success');
+  }, [saveData, showNotice]);
+
+  const handleImportJson = useCallback(
+    (raw: string) => {
+      const parsed = parseSaveData(raw);
+      if (!parsed) {
+        showNotice('Arquivo JSON de save inválido.', 'warning');
+        return;
+      }
+      enterPlaying(parsed, true);
+      showNotice('Save JSON carregado com sucesso!', 'success');
+    },
+    [enterPlaying, showNotice]
+  );
+
+  const handleRetryAfterGameOver = useCallback(() => {
+    if (runSummary?.outcome === 'victory') {
+      handleStartNew();
+      return;
+    }
+    const snap = engineRef.current?.getSaveSnapshot() || saveData;
+    const mapDef = GAME_MAPS[snap.currentMap];
+    const stats = computeCharacterStats(
+      snap.activeCharacter,
+      snap.characterProgress[snap.activeCharacter],
+      snap.inventory
+    );
+    const restored: SaveGameData = {
+      ...snap,
+      playerX: mapDef.checkpointPos.x,
+      playerY: mapDef.checkpointPos.y,
+      playerHp: stats.maxHp,
+      playerEnergy: stats.maxEnergy,
+    };
+    enterPlaying(restored, true);
+    showNotice('Renascido no último Checkpoint.', 'info');
+  }, [enterPlaying, handleStartNew, runSummary?.outcome, saveData, showNotice]);
+
+  const handleReturnTitle = useCallback(() => {
+    setOverlay(null);
+    setRunSummary(null);
+    setScreenState('title');
+    engineRef.current?.setTitleMode(true);
+  }, []);
+
+  const handleCheckUpdates = useCallback(async () => {
+    if (availableUpdate) {
+      setShowUpdateModal(true);
+      return;
+    }
+    setCheckingUpdate(true);
+    setUpdateFeedback(null);
+    const result = await checkForAppUpdate();
+    setCheckingUpdate(false);
+    setUpdateFeedback(result.message);
+    if (result.status === 'available' && result.latest) {
+      setAvailableUpdate(result.latest);
+      setShowUpdateModal(true);
+    }
+  }, [availableUpdate]);
+
+  return (
+    <div className="relative h-screen w-screen overflow-hidden bg-[#07070c]">
+      {/* Isolated Full-Viewport HD Pixel Art Canvas */}
+      <div className="fixed inset-0 z-0">
+        <canvas
+          ref={canvasRef}
+          data-testid="game-canvas"
+          className="block h-full w-full pixel-canvas"
+        />
+      </div>
+
+      {/* Title Screen */}
+      {screenState === 'title' && (
+        <TitleScreen
+          selectedChar={selectedTitleChar}
+          onSelectChar={setSelectedTitleChar}
+          hasSavedGame={hasSavedGame}
+          onStartNew={handleStartNew}
+          onContinue={handleContinue}
+        />
+      )}
+
+      {/* Active Playing HUD + Virtual Mobile Controls */}
+      {screenState === 'playing' && hud && (
+        <GameHud
+          hud={hud}
+          muted={muted}
+          onToggleMute={() => {
+            setMuted((prev) => {
+              const next = !prev;
+              synthAudio.setMuted(next);
+              return next;
+            });
+          }}
+          onOpenInventory={() => {
+            engineRef.current?.setPaused(true);
+            setOverlay({ type: 'inventory' });
+          }}
+          onOpenCharacters={() => {
+            engineRef.current?.setPaused(true);
+            setOverlay({ type: 'characters' });
+          }}
+          onOpenWorldMap={() => {
+            engineRef.current?.setPaused(true);
+            setOverlay({ type: 'worldmap' });
+          }}
+          onPause={() => {
+            engineRef.current?.setPaused(true);
+            setScreenState('paused');
+          }}
+          onJoystickChange={(nx, ny) => engineRef.current?.setJoystick(nx, ny)}
+          onAttack={() => engineRef.current?.triggerAttack()}
+          onDodge={() => engineRef.current?.triggerDodge()}
+          onSpecial={() => engineRef.current?.triggerSpecial()}
+          onInteract={() => engineRef.current?.triggerInteract()}
+        />
+      )}
+
+      {/* Subtle Transient World Notification Toast */}
+      {notice && screenState === 'playing' && (
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-20 pointer-events-none px-4 max-w-[92vw]">
+          <div
+            className={`rounded-md border px-4 py-2 text-xs font-semibold shadow-lg shadow-black/80 text-center ${
+              notice.tone === 'success'
+                ? 'border-[#10b981] text-[#d1fae5]'
+                : notice.tone === 'warning'
+                ? 'border-[#f59e0b] text-[#fef3c7]'
+                : 'border-[#7f1d1d] text-[#f5efe8]'
+            }`}
+            style={{ backgroundColor: 'rgba(13, 10, 18, 0.94)' }}
+          >
+            {notice.text}
+          </div>
+        </div>
+      )}
+
+      {/* In-Game Overlays */}
+      {overlay?.type === 'dialogue' && (
+        <DialogueModal dialogueId={overlay.id} onComplete={handleDialogueComplete} />
+      )}
+      {overlay?.type === 'document' && (
+        <DocumentModal documentId={overlay.id} onClose={handleCloseOverlay} />
+      )}
+      {overlay?.type === 'puzzle' && (
+        <PuzzleModal
+          puzzleId={overlay.id}
+          onSolved={handlePuzzleSolved}
+          onClose={handleCloseOverlay}
+        />
+      )}
+      {overlay?.type === 'characters' && (
+        <CharacterModal
+          save={engineRef.current?.getSaveSnapshot() || saveData}
+          onSelectCharacter={handleSelectCharacter}
+          onUnlockSkill={handleUnlockSkill}
+          onClose={handleCloseOverlay}
+        />
+      )}
+      {overlay?.type === 'inventory' && (
+        <InventoryModal
+          save={engineRef.current?.getSaveSnapshot() || saveData}
+          onUseItem={handleUseItem}
+          onEquipItem={handleEquipItem}
+          onClose={handleCloseOverlay}
+        />
+      )}
+      {overlay?.type === 'worldmap' && (
+        <WorldMapModal
+          save={engineRef.current?.getSaveSnapshot() || saveData}
+          onFastTravel={handleFastTravel}
+          onClose={handleCloseOverlay}
+        />
+      )}
+
+      {/* Pause Modal */}
+      {screenState === 'paused' && (
+        <PauseModal
+          save={engineRef.current?.getSaveSnapshot() || saveData}
+          appVersion={appVersion}
+          checkingUpdate={checkingUpdate}
+          updateFeedback={updateFeedback}
+          hasAvailableUpdate={Boolean(availableUpdate)}
+          onCheckUpdates={handleCheckUpdates}
+          onResume={() => {
+            engineRef.current?.setPaused(false);
+            setScreenState('playing');
+          }}
+          onExportJson={handleExportJson}
+          onImportJson={handleImportJson}
+          onRestart={handleStartNew}
+          onReturnTitle={handleReturnTitle}
+        />
+      )}
+
+      {/* Auto-Update Modal */}
+      {showUpdateModal && availableUpdate && (
+        <UpdateModal
+          currentVersion={appVersion}
+          update={availableUpdate}
+          onClose={() => setShowUpdateModal(false)}
+        />
+      )}
+
+      {/* Victory / Defeat Modal */}
+      {screenState === 'gameover' && runSummary && (
+        <GameOverModal
+          summary={runSummary}
+          onRetry={handleRetryAfterGameOver}
+          onReturnTitle={handleReturnTitle}
+        />
+      )}
+    </div>
+  );
+}

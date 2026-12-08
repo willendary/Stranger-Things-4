@@ -1,0 +1,6 @@
+{
+  "name": "Stranger Things — The Upside Down",
+  "description": "RPG de aventura, exploração e terror sobrenatural em Pixel Art HD ambientado em Hawkins e no Mundo Invertido (1986).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

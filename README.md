@@ -1,11 +1,31 @@
-<div align="center">
+# Stranger Things — The Upside Down
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+RPG de ação e sobrevivência em Pixel Art HD (campanha de 7 capítulos, 8 mapas interconectados, 6 personagens jogáveis com árvores de evolução, chefes em múltiplas fases e controles táteis mobile).
 
-  <h1>Built with AI Studio</h2>
+## Como gerar o APK automaticamente no GitHub
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+1. Crie um repositório no GitHub e envie este projeto para a branch `main` (ou `master`):
+   ```bash
+   git init
+   git add .
+   git commit -m "Versão inicial"
+   git branch -M main
+   git remote add origin https://github.com/SEU_USUARIO/SEU_REPOSITORIO.git
+   git push -u origin main
+   ```
+2. A workflow `.github/workflows/build-apk.yml` será executada automaticamente:
+   - Executa testes unitários e verificação TypeScript.
+   - Compila o jogo já configurado para consultar as **GitHub Releases** do próprio repositório.
+   - Empacota e assina o aplicativo Android com o plugin nativo `AppUpdater`.
+   - Publica o arquivo `.apk` em **Releases** (e também nos **Artifacts** da aba **Actions**).
+3. Baixe o `.apk` diretamente da aba **Releases** no celular Android e instale.
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## Atualização Automática no APK
 
-</div>
+- A cada novo `git push` na branch `main` (ou ao criar uma tag como `v1.1.0`), o GitHub Actions gera automaticamente uma versão superior (ex.: `v1.0.1` → `v1.0.2`) e publica na aba **Releases**.
+- Quando o jogador abre o APK instalado (ou toca em **Pausar → Verificar Atualizações**), o app consulta a última Release, mostra as notas da versão, baixa o novo `.apk` com barra de progresso e abre o instalador nativo do Android para atualizar por cima mantendo o progresso salvo.
+- **Dica para assinatura permanente em produção**: sem configuração extra, o GitHub Actions reutiliza uma chave de assinatura em cache para manter atualizações compatíveis. Para garantir a mesma assinatura permanentemente (mesmo se o cache do GitHub expirar após 7 dias sem commits), gere um keystore uma única vez e salve nos **Secrets** do repositório:
+  - `ANDROID_KEYSTORE_BASE64`
+  - `ANDROID_KEYSTORE_PASSWORD`
+  - `ANDROID_KEY_ALIAS`
+  - `ANDROID_KEY_PASSWORD`
