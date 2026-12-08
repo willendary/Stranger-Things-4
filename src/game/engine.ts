@@ -20,6 +20,7 @@ import {
   serializeSaveData,
 } from './rules';
 import { computeObjectiveGuidance, ITEM_CATALOG, LORE_DOCUMENTS } from './story';
+import type { SoundCueEvent } from './preferences';
 import {
   BIOME_PALETTES,
   type GraphicsQuality,
@@ -89,6 +90,7 @@ export interface EngineCallbacks {
   onOpenPuzzle: (puzzleId: PuzzleId) => void;
   onOpenDocument: (docId: string) => void;
   onNotice: (message: string, tone?: 'info' | 'warning' | 'success') => void;
+  onSoundCue?: (event: SoundCueEvent) => void;
   onSaveChanged: (save: SaveGameData) => void;
   onGameOver: (summary: RunSummarySnapshot) => void;
   onPauseRequest: () => void;
@@ -152,6 +154,8 @@ export class StrangerThingsEngine {
   private mapTerrainCanvas: HTMLCanvasElement | null = null;
   private minimapTerrainUrl: string | null = null;
   private graphicsQuality: GraphicsQuality = loadGraphicsQualityPreference();
+  private reducedMotion = false;
+  private lastTelegraphCueAt = 0;
   private needsPausedRender = false;
   private storageWarned = false;
 
@@ -303,6 +307,16 @@ export class StrangerThingsEngine {
     this.needsPausedRender = true;
   }
 
+  public setReducedMotion(enabled: boolean): void {
+    if (this.reducedMotion === enabled) return;
+    this.reducedMotion = enabled;
+    if (enabled) {
+      this.trauma = 0;
+      this.lightningAlpha = 0;
+    }
+    this.needsPausedRender = true;
+  }
+
   public start(titleOnly = false): void {
     this.titleOnlyMode = titleOnly;
     this.running = true;
@@ -410,6 +424,8 @@ export class StrangerThingsEngine {
     const dest = GAME_MAPS[mapId];
     if (!dest) return;
     this.loadMap(mapId, dest.checkpointPos.x, dest.checkpointPos.y, true);
+    synthAudio.playSfx('portal');
+    this.callbacks.onSoundCue?.('portal');
     this.callbacks.onNotice(`Viagem rápida: ${dest.name}`, 'info');
   }
 
@@ -1211,6 +1227,7 @@ export class StrangerThingsEngine {
       p.aimAngle = Math.atan2(iy, ix);
       this.updateFacingFromAngle(p.aimAngle);
       p.walkPhase += Math.hypot(moveX, moveY) * 0.11;
+      synthAudio.playSfx('footstep');
     }
 
     const res = resolveCircleTileMovement(this.map, p.x, p.y, moveX, moveY, 13);
@@ -1278,6 +1295,8 @@ export class StrangerThingsEngine {
           this.callbacks.onNotice(portal.lockedMessage || 'Área bloqueada.', 'warning');
         } else {
           this.loadMap(portal.targetMap, portal.targetX, portal.targetY, true);
+          synthAudio.playSfx('portal');
+          this.callbacks.onSoundCue?.('portal');
           this.callbacks.onNotice(`Entrando em: ${GAME_MAPS[portal.targetMap].name}`, 'info');
           break;
         }
@@ -1550,6 +1569,7 @@ export class StrangerThingsEngine {
 
     if (target.kind === 'npc' || target.kind === 'lore_prop') {
       if (target.dialogueId) {
+        synthAudio.playSfx('interact');
         this.callbacks.onOpenDialogue(target.dialogueId);
       }
     } else if (target.kind === 'checkpoint') {
@@ -1557,7 +1577,8 @@ export class StrangerThingsEngine {
       this.player.energy = this.player.maxEnergy;
       this.player.curseSlowTimer = 0;
       this.spawnParticles(target.x, target.y - 10, 22, '#34d399', 120, true);
-      synthAudio.playSfx('pickup');
+      synthAudio.playSfx('interact');
+      this.callbacks.onSoundCue?.('checkpoint');
       this.persistAutoSave();
       this.callbacks.onNotice('Checkpoint ativado! Vida, Energia e progresso salvos.', 'success');
     } else if (target.kind === 'chest') {
@@ -1585,8 +1606,10 @@ export class StrangerThingsEngine {
       if (!this.save.collectedDocuments.includes(target.documentId)) {
         this.save.collectedDocuments = [...this.save.collectedDocuments, target.documentId];
         this.grantPartyXp(35);
-        synthAudio.playSfx('pickup');
+        synthAudio.playSfx('interact');
         this.persistAutoSave();
+      } else {
+        synthAudio.playSfx('interact');
       }
       this.callbacks.onOpenDocument(target.documentId);
     } else if (target.kind === 'puzzle' && target.puzzleId) {
@@ -1594,6 +1617,7 @@ export class StrangerThingsEngine {
         this.callbacks.onNotice('Este enigma já foi resolvido.', 'info');
         return;
       }
+      synthAudio.playSfx('interact');
       this.callbacks.onOpenPuzzle(target.puzzleId);
     } else if (target.kind === 'anchor' && target.flagToSet) {
       if (this.save.flags[target.flagToSet]) {
@@ -1605,6 +1629,7 @@ export class StrangerThingsEngine {
       this.trauma = Math.min(1, this.trauma + 0.45);
       this.spawnParticles(target.x, target.y - 12, 30, '#38bdf8', 200, true);
       synthAudio.playSfx('puzzle_ok');
+      this.callbacks.onSoundCue?.('puzzle_ok');
       const count =
         (this.save.flags.anchor_1 ? 1 : 0) +
         (this.save.flags.anchor_2 ? 1 : 0) +
@@ -1664,17 +1689,20 @@ export class StrangerThingsEngine {
         this.trauma = Math.min(1, this.trauma + 0.5);
         this.spawnFloatingText(e.x, e.y - 36, 'FASE 2 — FÚRIA ALFA!', '#f43f5e', true);
         synthAudio.playSfx('clock_chime');
+        this.callbacks.onSoundCue?.('boss_phase');
       } else if (e.kind === 'vecna') {
         if (e.hp < e.maxHp * 0.66 && e.bossPhase === 1) {
           e.bossPhase = 2;
           this.trauma = Math.min(1, this.trauma + 0.55);
           this.spawnFloatingText(e.x, e.y - 42, 'FASE 2 — O RELÓGIO BADALA!', '#f43f5e', true);
           synthAudio.playSfx('clock_chime');
+          this.callbacks.onSoundCue?.('clock_chime');
         } else if (e.hp < e.maxHp * 0.33 && e.bossPhase === 2) {
           e.bossPhase = 3;
           this.trauma = Math.min(1, this.trauma + 0.7);
           this.spawnFloatingText(e.x, e.y - 42, 'FASE 3 — TEMPESTADE RUBRA!', '#fda4af', true);
           synthAudio.playSfx('clock_chime');
+          this.callbacks.onSoundCue?.('boss_phase');
         }
       }
 
@@ -1788,6 +1816,10 @@ export class StrangerThingsEngine {
     e.targetY = ty;
     e.hasAttackToken = true;
     synthAudio.playSfx('telegraph');
+    if (this.worldTime - this.lastTelegraphCueAt > 2.2) {
+      this.lastTelegraphCueAt = this.worldTime;
+      this.callbacks.onSoundCue?.('telegraph');
+    }
   }
 
   private executeEnemyAttack(e: EnemyRuntime, angToPlayer: number): void {
@@ -1857,6 +1889,7 @@ export class StrangerThingsEngine {
       } else if (e.bossPhase >= 2 && roll < 0.78) {
         // Phase 2+: Grandfather Clock Curse Ring (slows + damages if player doesn't dodge out)
         synthAudio.playSfx('clock_chime');
+        this.callbacks.onSoundCue?.('clock_chime');
         this.hazards.push({
           id: this.nextEntityId++,
           x: p.x,
@@ -2108,6 +2141,7 @@ export class StrangerThingsEngine {
         this.save.stats.bestScore = Math.max(this.save.stats.bestScore, this.save.stats.score);
         this.persistAutoSave();
         synthAudio.playSfx('victory');
+        this.callbacks.onSoundCue?.('victory');
         this.finishRun('victory');
       }
       this.emitHud();
@@ -2139,6 +2173,7 @@ export class StrangerThingsEngine {
     p.y = mv.y;
 
     synthAudio.playSfx('player_hurt');
+    this.callbacks.onSoundCue?.('player_hurt');
     this.spawnFloatingText(p.x, p.y - 26, `-${dmg}`, '#f87171', true);
     this.spawnParticles(p.x, p.y - 6, 14, '#ef4444', 150, true);
     this.emitHud();
@@ -2169,6 +2204,7 @@ export class StrangerThingsEngine {
       this.player.maxEnergy = stats.maxEnergy;
       this.player.energy = stats.maxEnergy;
       synthAudio.playSfx('level_up');
+      this.callbacks.onSoundCue?.('level_up');
       this.spawnParticles(this.player.x, this.player.y, 26, '#fbbf24', 170, true);
       this.spawnFloatingText(this.player.x, this.player.y - 36, `NÍVEL ${activeProg.level}!`, '#fde047', true);
       this.callbacks.onNotice(
@@ -2415,9 +2451,9 @@ export class StrangerThingsEngine {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.imageSmoothingEnabled = false;
 
-    const shakeMag = this.trauma * this.trauma * 14;
-    const shakeX = (Math.random() * 2 - 1) * shakeMag;
-    const shakeY = (Math.random() * 2 - 1) * shakeMag;
+    const shakeMag = this.reducedMotion ? 0 : this.trauma * this.trauma * 14;
+    const shakeX = shakeMag > 0 ? (Math.random() * 2 - 1) * shakeMag : 0;
+    const shakeY = shakeMag > 0 ? (Math.random() * 2 - 1) * shakeMag : 0;
     const ox = Math.round(this.camX + shakeX);
     const oy = Math.round(this.camY + shakeY);
 
@@ -2637,14 +2673,14 @@ export class StrangerThingsEngine {
     ctx.restore();
 
     // 10. Upside Down Crimson Lightning Flash, Low-HP Vignette & Map Transition Fade
-    if (this.lightningAlpha > 0.01) {
+    if (!this.reducedMotion && this.lightningAlpha > 0.01) {
       ctx.fillStyle = `rgba(225, 29, 72, ${this.lightningAlpha * 0.45})`;
       ctx.fillRect(0, 0, this.viewW, this.viewH);
     }
 
     const hpRatio = this.player.hp / Math.max(1, this.player.maxHp);
     if (hpRatio < 0.32 || this.player.curseSlowTimer > 0) {
-      const pulse = 0.25 + Math.sin(this.worldTime * 7) * 0.1;
+      const pulse = this.reducedMotion ? 0.24 : 0.25 + Math.sin(this.worldTime * 7) * 0.1;
       const vg = ctx.createRadialGradient(
         this.viewW / 2,
         this.viewH / 2,
@@ -2915,9 +2951,10 @@ export class StrangerThingsEngine {
     );
 
     for (const light of this.map.lights) {
-      const flick = light.flicker
-        ? 0.88 + Math.sin(this.worldTime * 11 + light.x) * 0.12
-        : 1;
+      const flick =
+        light.flicker && !this.reducedMotion
+          ? 0.88 + Math.sin(this.worldTime * 11 + light.x) * 0.12
+          : 1;
       punchLight(light.x, light.y, light.radius * 1.12 * flick, light.intensity);
     }
     lctx.globalAlpha = 1;
@@ -2936,15 +2973,19 @@ export class StrangerThingsEngine {
         if (sxPos + r < 0 || syPos + r < 0 || sxPos - r > this.viewW || syPos - r > this.viewH) {
           continue;
         }
-        const flick = light.flicker ? 0.82 + Math.sin(this.worldTime * 13 + light.y) * 0.18 : 1;
+        const flick =
+          light.flicker && !this.reducedMotion
+            ? 0.82 + Math.sin(this.worldTime * 13 + light.y) * 0.18
+            : 1;
         const glowSprite = this.getGlowSprite(light.color);
         this.ctx.globalAlpha = flick * 0.88;
         this.ctx.drawImage(glowSprite, sxPos - r, syPos - r, r * 2, r * 2);
       }
     }
 
-    // Nocturnal rain streaks in outdoor Normal-world biomes (enabled in High quality)
+    // Nocturnal rain streaks in outdoor Normal-world biomes (skipped under Reduced Motion or Low quality)
     if (
+      !this.reducedMotion &&
       qPreset.enableWeatherStreaks &&
       (this.map.biome === 'hawkins' ||
         this.map.biome === 'forest' ||

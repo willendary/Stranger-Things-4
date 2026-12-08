@@ -37,7 +37,7 @@ export const DialogueModal: React.FC<DialogueModalProps> = ({ dialogueId, onComp
 
   const handleNext = useCallback(() => {
     if (!seq) return;
-    synthAudio.playSfx('pickup');
+    synthAudio.playSfx('menu_select');
     if (isLast) {
       onComplete(dialogueId);
     } else {
@@ -64,21 +64,21 @@ export const DialogueModal: React.FC<DialogueModalProps> = ({ dialogueId, onComp
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-end justify-center p-4 sm:p-8"
+      className="fixed inset-0 z-30 flex items-end justify-center safe-pad-screen sm:p-8"
       style={{ backgroundColor: 'rgba(5, 4, 9, 0.58)' }}
       role="dialog"
       aria-modal="true"
       aria-label={seq.title}
     >
       <div
-        className="w-full max-w-2xl rounded-lg border border-[#7f1d1d] p-4 sm:p-5 shadow-2xl shadow-black"
+        className="w-full max-w-2xl max-h-[85vh] overflow-y-auto game-scroll rounded-lg border border-[#7f1d1d] p-4 sm:p-5 shadow-2xl shadow-black"
         style={{ backgroundColor: '#100c14' }}
       >
-        <div className="flex items-start gap-4">
+        <div className="flex items-start gap-3 sm:gap-4">
           <img
             src={getPortraitDataUrl(line.portraitId)}
             alt={line.speaker}
-            className="h-16 w-16 sm:h-20 sm:w-20 shrink-0 rounded-md border border-[#5c1c2a] pixel-canvas object-cover"
+            className="h-14 w-14 sm:h-20 sm:w-20 shrink-0 rounded-md border border-[#5c1c2a] pixel-canvas object-cover"
           />
           <div className="flex-1 min-w-0">
             <div className="flex items-baseline justify-between gap-2 mb-1.5">
@@ -89,10 +89,10 @@ export const DialogueModal: React.FC<DialogueModalProps> = ({ dialogueId, onComp
                 {lineIdx + 1}/{seq.lines.length}
               </span>
             </div>
-            <p className="text-sm sm:text-[15px] leading-relaxed text-[#f2ece4] min-h-[56px]">
+            <p className="text-sm sm:text-[15px] leading-relaxed text-[#f2ece4] min-h-[48px] a11y-readable">
               {line.text}
             </p>
-            <div className="mt-4 flex justify-end">
+            <div className="mt-3 sm:mt-4 flex justify-end">
               <button
                 type="button"
                 onClick={handleNext}
@@ -134,23 +134,23 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({ documentId, onClos
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center p-4"
+      className="fixed inset-0 z-30 flex items-center justify-center safe-pad-screen"
       style={{ backgroundColor: 'rgba(5, 4, 9, 0.78)' }}
       role="dialog"
       aria-modal="true"
       aria-label={doc.title}
     >
       <div
-        className="w-full max-w-lg rounded-lg border border-[#6e4c36] p-6 shadow-2xl shadow-black"
+        className="w-full max-w-lg max-h-[88vh] overflow-y-auto game-scroll rounded-lg border border-[#6e4c36] p-5 sm:p-6 shadow-2xl shadow-black"
         style={{ backgroundColor: '#161114' }}
       >
-        <div className="text-xs text-[#d6b38c] mb-1">
+        <div className="text-xs text-[#d6b38c] mb-1 a11y-readable-sm">
           {doc.location} · {doc.date}
         </div>
         <h2 className="font-display text-xl font-bold text-[#f7efe6] mb-3">{doc.title}</h2>
-        <p className="text-sm leading-relaxed text-[#dfd5cd] mb-4">{doc.body}</p>
+        <p className="text-sm leading-relaxed text-[#dfd5cd] mb-4 a11y-readable">{doc.body}</p>
         {doc.hint && (
-          <div className="rounded-md border border-[#7f1d1d] bg-[#210d14] px-3.5 py-2.5 text-xs text-[#fecdd3] mb-5">
+          <div className="rounded-md border border-[#7f1d1d] bg-[#210d14] px-3.5 py-2.5 text-xs text-[#fecdd3] mb-5 a11y-readable-sm">
             {doc.hint}
           </div>
         )}
@@ -232,24 +232,24 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center p-4"
+      className="fixed inset-0 z-30 flex items-center justify-center safe-pad-screen"
       style={{ backgroundColor: 'rgba(5, 4, 9, 0.82)' }}
       role="dialog"
       aria-modal="true"
       aria-label="Enigma Interativo"
     >
       <div
-        className="w-full max-w-md rounded-lg border border-[#7f1d1d] p-6 shadow-2xl shadow-black"
+        className="w-full max-w-md max-h-[90vh] overflow-y-auto game-scroll rounded-lg border border-[#7f1d1d] p-5 sm:p-6 shadow-2xl shadow-black"
         style={{ backgroundColor: '#100c14' }}
       >
         {hasClueDoc && clueDoc?.hint ? (
-          <div className="mb-4 rounded-md border border-[#92400e] bg-[#211509] px-3 py-2 text-xs text-[#fde68a]">
+          <div className="mb-4 rounded-md border border-[#92400e] bg-[#211509] px-3 py-2 text-xs text-[#fde68a] a11y-readable-sm">
             <div className="font-semibold text-[#fbbf24] mb-0.5">Pista do Diário · {clueDoc.title}</div>
             <div>{clueDoc.hint}</div>
           </div>
         ) : (
           clueMeta && (
-            <div className="mb-4 rounded-md border border-[#2d2336] bg-[#16111e] px-3 py-2 text-[11px] text-[#b8abb4]">
+            <div className="mb-4 rounded-md border border-[#2d2336] bg-[#16111e] px-3 py-2 text-[11px] text-[#b8abb4] a11y-readable-sm">
               {clueMeta.missingTip}
             </div>
           )

@@ -42,6 +42,16 @@ import type {
   SaveGameData,
 } from './game/types';
 import {
+  describeSoundCue,
+  getSystemPrefersReducedMotion,
+  loadUserPreferences,
+  resolveReducedMotion,
+  saveUserPreferences,
+  type SoundCueEvent,
+  type UserPreferences,
+  type VisualSoundCue,
+} from './game/preferences';
+import {
   GRAPHICS_QUALITY_PRESETS,
   type GraphicsQuality,
   loadGraphicsQualityPreference,
@@ -111,7 +121,11 @@ export default function App() {
   const [notice, setNotice] = useState<{ text: string; tone: 'info' | 'warning' | 'success' } | null>(
     null
   );
-  const [muted, setMuted] = useState<boolean>(false);
+  const [userPrefs, setUserPrefs] = useState<UserPreferences>(() => loadUserPreferences());
+  const [systemReducedMotion, setSystemReducedMotion] = useState<boolean>(() =>
+    getSystemPrefersReducedMotion()
+  );
+  const [soundCue, setSoundCue] = useState<VisualSoundCue | null>(null);
   const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>(() =>
     loadGraphicsQualityPreference()
   );
@@ -122,20 +136,118 @@ export default function App() {
   const [updateFeedback, setUpdateFeedback] = useState<string | null>(null);
 
   const appVersion = getAppVersion();
+  const effectiveReducedMotion = resolveReducedMotion(
+    userPrefs.reducedMotion,
+    systemReducedMotion
+  );
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<StrangerThingsEngine | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
+  const soundCueTimerRef = useRef<number | null>(null);
+  const soundCueSeqRef = useRef<number>(1);
   const screenStateRef = useRef<GameScreenState>(screenState);
   const overlayRef = useRef<ActiveOverlay>(overlay);
+  const visualCuesEnabledRef = useRef<boolean>(userPrefs.visualCues);
 
   screenStateRef.current = screenState;
   overlayRef.current = overlay;
+  visualCuesEnabledRef.current = userPrefs.visualCues;
 
   // Mirror game state to document.body.dataset.state
   useEffect(() => {
     document.body.dataset.state = screenState;
   }, [screenState]);
+
+  // Track OS prefers-reduced-motion live changes
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onChange = (e: MediaQueryListEvent) => setSystemReducedMotion(e.matches);
+    setSystemReducedMotion(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  // Sync audio & reduced-motion preferences into Web Audio engine & simulation engine
+  useEffect(() => {
+    synthAudio.applySettings({
+      musicVolume: userPrefs.musicVolume,
+      sfxVolume: userPrefs.sfxVolume,
+      muted: userPrefs.muted,
+    });
+    engineRef.current?.setReducedMotion(effectiveReducedMotion);
+    if (!userPrefs.visualCues) {
+      setSoundCue(null);
+    }
+  }, [userPrefs, effectiveReducedMotion]);
+
+  const updatePreferences = useCallback((patch: Partial<UserPreferences>) => {
+    setUserPrefs((prev) => {
+      const next: UserPreferences = { ...prev, ...patch };
+      saveUserPreferences(next);
+      return next;
+    });
+  }, []);
+
+  const showSoundCue = useCallback((event: SoundCueEvent) => {
+    if (!visualCuesEnabledRef.current) return;
+    const desc = describeSoundCue(event);
+    const id = soundCueSeqRef.current++;
+    setSoundCue({ id, label: desc.label, tone: desc.tone });
+    if (soundCueTimerRef.current !== null) {
+      window.clearTimeout(soundCueTimerRef.current);
+    }
+    soundCueTimerRef.current = window.setTimeout(() => {
+      setSoundCue(null);
+    }, 2200);
+  }, []);
+
+  // Automatic pause & audio suspend when app loses focus or goes to background (Mobile/Desktop lifecycle)
+  useEffect(() => {
+    const pauseOnFocusLoss = (suspendAudio: boolean) => {
+      engineRef.current?.clearInputs();
+      if (suspendAudio) {
+        synthAudio.setBackgroundSuspended(true);
+      }
+      if (screenStateRef.current === 'playing' && !overlayRef.current) {
+        engineRef.current?.setPaused(true);
+        document.body.dataset.state = 'paused';
+        setScreenState('paused');
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        pauseOnFocusLoss(true);
+      } else {
+        synthAudio.setBackgroundSuspended(false);
+      }
+    };
+
+    const onWindowBlur = () => {
+      pauseOnFocusLoss(false);
+    };
+
+    const onWindowFocus = () => {
+      synthAudio.setBackgroundSuspended(false);
+    };
+
+    const onPageHide = () => {
+      pauseOnFocusLoss(true);
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('blur', onWindowBlur);
+    window.addEventListener('focus', onWindowFocus);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('blur', onWindowBlur);
+      window.removeEventListener('focus', onWindowFocus);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, []);
 
   // Notify player if a corrupted local save had to be quarantined on startup
   useEffect(() => {
@@ -199,6 +311,7 @@ export default function App() {
         setOverlay({ type: 'document', id: docId });
       },
       onNotice: (msg, tone) => showNotice(msg, tone || 'info'),
+      onSoundCue: (event) => showSoundCue(event),
       onSaveChanged: (updated) => {
         setSaveData(updated);
         setHasSavedGame(true);
@@ -219,12 +332,14 @@ export default function App() {
           engine.setPaused(true);
           setScreenState('paused');
         } else if (screenStateRef.current === 'paused') {
+          synthAudio.unlock();
           engine.setPaused(false);
           setScreenState('playing');
         }
       },
     });
 
+    engine.setReducedMotion(effectiveReducedMotion);
     engineRef.current = engine;
     engine.start(!autostart);
 
@@ -242,9 +357,9 @@ export default function App() {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
 
       if (e.code === 'KeyM') {
-        setMuted((prev) => {
-          const next = !prev;
-          synthAudio.setMuted(next);
+        setUserPrefs((prev) => {
+          const next = { ...prev, muted: !prev.muted };
+          saveUserPreferences(next);
           return next;
         });
         return;
@@ -704,7 +819,11 @@ export default function App() {
   }, [availableUpdate]);
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[#07070c]">
+    <div
+      className={`relative h-screen w-screen overflow-hidden bg-[#07070c] ${
+        userPrefs.largeText ? 'a11y-large-text' : ''
+      } ${effectiveReducedMotion ? 'a11y-reduced-motion' : ''}`}
+    >
       {/* Isolated Full-Viewport HD Pixel Art Canvas */}
       <div className="fixed inset-0 z-0">
         <canvas
@@ -729,27 +848,30 @@ export default function App() {
       {screenState === 'playing' && hud && (
         <GameHud
           hud={hud}
-          muted={muted}
-          onToggleMute={() => {
-            setMuted((prev) => {
-              const next = !prev;
-              synthAudio.setMuted(next);
-              return next;
-            });
-          }}
+          muted={userPrefs.muted}
+          soundCue={userPrefs.visualCues ? soundCue : null}
+          onToggleMute={() => updatePreferences({ muted: !userPrefs.muted })}
           onOpenInventory={() => {
+            synthAudio.unlock();
+            synthAudio.playSfx('menu_select');
             engineRef.current?.setPaused(true);
             setOverlay({ type: 'inventory' });
           }}
           onOpenCharacters={() => {
+            synthAudio.unlock();
+            synthAudio.playSfx('menu_select');
             engineRef.current?.setPaused(true);
             setOverlay({ type: 'characters' });
           }}
           onOpenWorldMap={() => {
+            synthAudio.unlock();
+            synthAudio.playSfx('menu_select');
             engineRef.current?.setPaused(true);
             setOverlay({ type: 'worldmap' });
           }}
           onPause={() => {
+            synthAudio.unlock();
+            synthAudio.playSfx('menu_select');
             engineRef.current?.setPaused(true);
             setScreenState('paused');
           }}
@@ -826,12 +948,24 @@ export default function App() {
           save={engineRef.current?.getSaveSnapshot() || saveData}
           appVersion={appVersion}
           graphicsQuality={graphicsQuality}
+          preferences={userPrefs}
+          effectiveReducedMotion={effectiveReducedMotion}
           checkingUpdate={checkingUpdate}
           updateFeedback={updateFeedback}
           hasAvailableUpdate={Boolean(availableUpdate)}
+          onUpdatePreferences={(patch) => {
+            synthAudio.unlock();
+            updatePreferences(patch);
+            if (patch.muted === undefined || !patch.muted) {
+              synthAudio.playSfx('menu_select');
+            }
+          }}
           onToggleGraphicsQuality={handleToggleGraphicsQuality}
           onCheckUpdates={handleCheckUpdates}
           onResume={() => {
+            synthAudio.setBackgroundSuspended(false);
+            synthAudio.unlock();
+            synthAudio.playSfx('menu_select');
             engineRef.current?.setPaused(false);
             setScreenState('playing');
           }}

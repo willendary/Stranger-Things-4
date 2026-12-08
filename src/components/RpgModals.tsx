@@ -5,6 +5,7 @@ import { getPortraitDataUrl } from '../game/pixelArt';
 import { computeCharacterStats } from '../game/rules';
 import { buildQuests, LORE_DOCUMENTS } from '../game/story';
 import type { CharacterId, MapId, RunSummarySnapshot, SaveGameData } from '../game/types';
+import type { ReducedMotionMode, UserPreferences } from '../game/preferences';
 import { GRAPHICS_QUALITY_PRESETS, type GraphicsQuality } from '../game/visualBible';
 
 /* -------------------------------------------------------------------------- */
@@ -31,7 +32,7 @@ export const CharacterModal: React.FC<CharacterModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center p-3 sm:p-6"
+      className="fixed inset-0 z-30 flex items-center justify-center safe-pad-screen sm:p-6"
       style={{ backgroundColor: 'rgba(5, 4, 9, 0.84)' }}
       role="dialog"
       aria-modal="true"
@@ -227,7 +228,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center p-3 sm:p-6"
+      className="fixed inset-0 z-30 flex items-center justify-center safe-pad-screen sm:p-6"
       style={{ backgroundColor: 'rgba(5, 4, 9, 0.84)' }}
       role="dialog"
       aria-modal="true"
@@ -402,7 +403,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center p-3 sm:p-6"
+      className="fixed inset-0 z-30 flex items-center justify-center safe-pad-screen sm:p-6"
       style={{ backgroundColor: 'rgba(5, 4, 9, 0.84)' }}
       role="dialog"
       aria-modal="true"
@@ -559,9 +560,12 @@ interface PauseModalProps {
   save: SaveGameData;
   appVersion: string;
   graphicsQuality: GraphicsQuality;
+  preferences: UserPreferences;
+  effectiveReducedMotion: boolean;
   checkingUpdate: boolean;
   updateFeedback: string | null;
   hasAvailableUpdate: boolean;
+  onUpdatePreferences: (patch: Partial<UserPreferences>) => void;
   onToggleGraphicsQuality: () => void;
   onCheckUpdates: () => void;
   onResume: () => void;
@@ -571,13 +575,24 @@ interface PauseModalProps {
   onReturnTitle: () => void;
 }
 
+const REDUCED_MOTION_CYCLE: ReducedMotionMode[] = ['system', 'on', 'off'];
+
+function getReducedMotionLabel(mode: ReducedMotionMode, effective: boolean): string {
+  if (mode === 'on') return 'Ativo';
+  if (mode === 'off') return 'Desligado';
+  return effective ? 'Sistema (Ativo)' : 'Sistema';
+}
+
 export const PauseModal: React.FC<PauseModalProps> = ({
   save,
   appVersion,
   graphicsQuality,
+  preferences,
+  effectiveReducedMotion,
   checkingUpdate,
   updateFeedback,
   hasAvailableUpdate,
+  onUpdatePreferences,
   onToggleGraphicsQuality,
   onCheckUpdates,
   onResume,
@@ -601,27 +616,36 @@ export const PauseModal: React.FC<PauseModalProps> = ({
     reader.readAsText(file);
   };
 
+  const cycleReducedMotion = () => {
+    const idx = REDUCED_MOTION_CYCLE.indexOf(preferences.reducedMotion);
+    const next = REDUCED_MOTION_CYCLE[(idx + 1) % REDUCED_MOTION_CYCLE.length];
+    onUpdatePreferences({ reducedMotion: next });
+  };
+
+  const musicPct = Math.round(preferences.musicVolume * 100);
+  const sfxPct = Math.round(preferences.sfxVolume * 100);
+
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center p-4"
+      className="fixed inset-0 z-40 flex items-center justify-center safe-pad-screen"
       style={{ backgroundColor: 'rgba(5, 4, 9, 0.84)' }}
       role="dialog"
       aria-modal="true"
       aria-label="Jogo Pausado"
     >
       <div
-        className="w-full max-w-md rounded-lg border border-[#7f1d1d] p-6 shadow-2xl shadow-black"
+        className="w-full max-w-md max-h-[90vh] overflow-y-auto game-scroll rounded-lg border border-[#7f1d1d] p-5 sm:p-6 shadow-2xl shadow-black"
         style={{ backgroundColor: '#100c14' }}
       >
         <h2 className="font-display text-2xl font-bold text-[#f7efe6] text-center mb-1">
           Pausado
         </h2>
-        <p className="text-xs text-[#b8abb4] text-center mb-5">
+        <p className="text-xs text-[#b8abb4] text-center mb-4 a11y-readable-sm">
           {GAME_MAPS[save.currentMap].name} · Capítulo {save.chapter} ·{' '}
           <span className="font-mono-num text-[#d8cbd3]">v{appVersion}</span>
         </p>
 
-        <div className="grid grid-cols-3 gap-2 mb-5 text-center">
+        <div className="grid grid-cols-3 gap-2 mb-4 text-center">
           <div className="rounded bg-[#171220] border border-[#2c2234] py-2">
             <div className="text-[10px] text-[#a698a3]">Inimigos</div>
             <div className="font-mono-num text-base font-bold text-white">
@@ -650,6 +674,123 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           >
             Retomar Jogo
           </button>
+
+          {/* Audio & Accessibility Panel */}
+          <section
+            aria-label="Áudio e Acessibilidade"
+            className="rounded-md border border-[#3a2c40] bg-[#15101d] p-3.5 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold text-[#f5efe8] tracking-wide">
+                Áudio & Acessibilidade
+              </h3>
+              <button
+                type="button"
+                aria-pressed={preferences.muted}
+                onClick={() => onUpdatePreferences({ muted: !preferences.muted })}
+                className={`min-h-[32px] px-2.5 rounded border text-[11px] font-semibold transition-colors ${
+                  preferences.muted
+                    ? 'border-[#e11d48] bg-[#2a0c16] text-[#fda4af]'
+                    : 'border-[#3a2c40] bg-[#1d1728] text-[#e5dce2] hover:border-[#6e404e]'
+                }`}
+              >
+                {preferences.muted ? 'Silenciado' : 'Som Ativo'}
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <div>
+                <div className="flex items-center justify-between text-[11px] text-[#cfc2cb]">
+                  <label htmlFor="pref-music-vol">Volume da Música</label>
+                  <span className="font-mono-num text-[#f5efe8]">{musicPct}%</span>
+                </div>
+                <input
+                  id="pref-music-vol"
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={musicPct}
+                  disabled={preferences.muted}
+                  onChange={(e) =>
+                    onUpdatePreferences({ musicVolume: Number(e.target.value) / 100 })
+                  }
+                  className="game-slider disabled:opacity-45"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-[11px] text-[#cfc2cb]">
+                  <label htmlFor="pref-sfx-vol">Volume dos Efeitos</label>
+                  <span className="font-mono-num text-[#f5efe8]">{sfxPct}%</span>
+                </div>
+                <input
+                  id="pref-sfx-vol"
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={sfxPct}
+                  disabled={preferences.muted}
+                  onChange={(e) =>
+                    onUpdatePreferences({ sfxVolume: Number(e.target.value) / 100 })
+                  }
+                  className="game-slider disabled:opacity-45"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                aria-pressed={effectiveReducedMotion}
+                onClick={cycleReducedMotion}
+                className={`min-h-[40px] rounded border px-2 py-1.5 text-left transition-colors ${
+                  effectiveReducedMotion
+                    ? 'border-[#38bdf8] bg-[#102130] text-[#e0f2fe]'
+                    : 'border-[#2f2538] bg-[#191423] text-[#d5c8d1] hover:border-[#553e5c]'
+                }`}
+              >
+                <div className="text-[10px] text-[#a798a3] leading-tight">Movimento</div>
+                <div className="text-[11px] font-semibold leading-tight mt-0.5">
+                  {getReducedMotionLabel(preferences.reducedMotion, effectiveReducedMotion)}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={preferences.visualCues}
+                onClick={() => onUpdatePreferences({ visualCues: !preferences.visualCues })}
+                className={`min-h-[40px] rounded border px-2 py-1.5 text-left transition-colors ${
+                  preferences.visualCues
+                    ? 'border-[#10b981] bg-[#0e221c] text-[#d1fae5]'
+                    : 'border-[#2f2538] bg-[#191423] text-[#d5c8d1] hover:border-[#553e5c]'
+                }`}
+              >
+                <div className="text-[10px] text-[#a798a3] leading-tight">Sinais Visuais</div>
+                <div className="text-[11px] font-semibold leading-tight mt-0.5">
+                  {preferences.visualCues ? 'Ativos' : 'Desligados'}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={preferences.largeText}
+                onClick={() => onUpdatePreferences({ largeText: !preferences.largeText })}
+                className={`min-h-[40px] rounded border px-2 py-1.5 text-left transition-colors ${
+                  preferences.largeText
+                    ? 'border-[#f59e0b] bg-[#24190c] text-[#fef3c7]'
+                    : 'border-[#2f2538] bg-[#191423] text-[#d5c8d1] hover:border-[#553e5c]'
+                }`}
+              >
+                <div className="text-[10px] text-[#a798a3] leading-tight">Texto</div>
+                <div className="text-[11px] font-semibold leading-tight mt-0.5">
+                  {preferences.largeText ? 'Maior' : 'Padrão'}
+                </div>
+              </button>
+            </div>
+          </section>
+
           <button
             type="button"
             onClick={onToggleGraphicsQuality}
@@ -752,14 +893,14 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center p-4"
+      className="fixed inset-0 z-40 flex items-center justify-center safe-pad-screen"
       style={{ backgroundColor: 'rgba(5, 4, 9, 0.88)' }}
       role="dialog"
       aria-modal="true"
       aria-label={isVictory ? 'Vitória — Fenda Selada' : 'Fim de Jogo'}
     >
       <div
-        className={`w-full max-w-md rounded-lg border p-6 shadow-2xl shadow-black ${
+        className={`w-full max-w-md max-h-[90vh] overflow-y-auto game-scroll rounded-lg border p-6 shadow-2xl shadow-black ${
           isVictory ? 'border-[#f59e0b]' : 'border-[#9f1239]'
         }`}
         style={{ backgroundColor: '#100b13' }}

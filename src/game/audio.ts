@@ -180,6 +180,10 @@ class SynthAudioEngine {
 
   private muted = false;
   private paused = false;
+  private backgroundSuspended = false;
+  private musicVolume = 0.75;
+  private sfxVolume = 0.85;
+  private lastFootstepAt = 0;
   private mood: MusicMood = 'hawkins';
   private stepIndex = 0;
   private nextNoteTime = 0;
@@ -209,16 +213,17 @@ class SynthAudioEngine {
       tapeShaper.oversample = '2x';
 
       const master = ctx.createGain();
-      master.gain.value = this.muted || this.paused ? 0 : 0.48;
+      master.gain.value = this.muted || this.backgroundSuspended ? 0 : 0.48;
 
       compressor.connect(tapeShaper);
       tapeShaper.connect(master);
       master.connect(ctx.destination);
       this.masterGain = master;
 
-      // Music bus
+      // Music bus (scaled independently by musicVolume and paused state)
+      const musicActive = !this.paused && !this.backgroundSuspended ? this.musicVolume : 0;
       const musicBus = ctx.createGain();
-      musicBus.gain.value = 0.42;
+      musicBus.gain.value = 0.42 * musicActive;
       musicBus.connect(compressor);
       this.musicBus = musicBus;
 
@@ -231,11 +236,11 @@ class SynthAudioEngine {
       reverbReturn.connect(compressor);
 
       const reverbSend = ctx.createGain();
-      reverbSend.gain.value = 0.55;
+      reverbSend.gain.value = 0.55 * musicActive;
       reverbSend.connect(reverb);
       this.reverbSend = reverbSend;
 
-      // Analog Tape Delay Bus (filtered echo tail)
+      // Analog Tape Delay Bus (filtered echo tail for music)
       const delay = ctx.createDelay(1.2);
       delay.delayTime.value = 0.34;
       const delayFilter = ctx.createBiquadFilter();
@@ -253,15 +258,20 @@ class SynthAudioEngine {
       delayReturn.connect(compressor);
 
       const delaySend = ctx.createGain();
-      delaySend.gain.value = 0.45;
+      delaySend.gain.value = 0.45 * musicActive;
       delaySend.connect(delay);
       this.delaySend = delaySend;
 
-      // SFX bus (dry + light hall reverb)
+      // Dedicated SFX reverb send so muting music never silences SFX ambience
+      const sfxReverbSend = ctx.createGain();
+      sfxReverbSend.gain.value = 0.32;
+      sfxReverbSend.connect(reverb);
+
+      // SFX bus (dry + dedicated light hall reverb, scaled independently by sfxVolume)
       const sfxGain = ctx.createGain();
-      sfxGain.gain.value = 0.72;
+      sfxGain.gain.value = 0.72 * this.sfxVolume;
       sfxGain.connect(compressor);
-      sfxGain.connect(reverbSend);
+      sfxGain.connect(sfxReverbSend);
       this.sfxGain = sfxGain;
 
       this.noiseBuffer = createNoiseBuffer(ctx, 2.4);
@@ -269,20 +279,64 @@ class SynthAudioEngine {
       this.startScheduler();
     }
 
-    if (this.ctx && this.ctx.state === 'suspended') {
+    if (this.ctx && this.ctx.state === 'suspended' && !this.backgroundSuspended) {
       this.ctx.resume().catch((err) => {
         if (import.meta.env.DEV) {
           console.warn('[audio] Não foi possível retomar AudioContext:', err);
         }
       });
     }
+    this.syncGainTargets();
+  }
+
+  private syncGainTargets(): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const masterTarget = this.muted || this.backgroundSuspended ? 0 : 0.48;
+    const musicActive = !this.muted && !this.paused && !this.backgroundSuspended ? this.musicVolume : 0;
+    const sfxActive = !this.muted && !this.backgroundSuspended ? this.sfxVolume : 0;
+
+    if (this.masterGain) {
+      this.masterGain.gain.setTargetAtTime(masterTarget, now, 0.045);
+    }
+    if (this.musicBus) {
+      this.musicBus.gain.setTargetAtTime(0.42 * musicActive, now, 0.06);
+    }
+    if (this.reverbSend) {
+      this.reverbSend.gain.setTargetAtTime(0.55 * musicActive, now, 0.06);
+    }
+    if (this.delaySend) {
+      this.delaySend.gain.setTargetAtTime(0.45 * musicActive, now, 0.06);
+    }
+    if (this.sfxGain) {
+      this.sfxGain.gain.setTargetAtTime(0.72 * sfxActive, now, 0.04);
+    }
+  }
+
+  public applySettings(settings: {
+    musicVolume: number;
+    sfxVolume: number;
+    muted: boolean;
+  }): void {
+    this.musicVolume = Math.max(0, Math.min(1, settings.musicVolume));
+    this.sfxVolume = Math.max(0, Math.min(1, settings.sfxVolume));
+    this.muted = settings.muted;
+    this.syncGainTargets();
+  }
+
+  public setMusicVolume(volume: number): void {
+    this.musicVolume = Math.max(0, Math.min(1, volume));
+    this.syncGainTargets();
+  }
+
+  public setSfxVolume(volume: number): void {
+    this.sfxVolume = Math.max(0, Math.min(1, volume));
+    this.syncGainTargets();
   }
 
   public setMuted(mute: boolean): void {
     this.muted = mute;
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(mute || this.paused ? 0 : 0.48, this.ctx.currentTime, 0.05);
-    }
+    this.syncGainTargets();
   }
 
   public isMuted(): boolean {
@@ -291,8 +345,21 @@ class SynthAudioEngine {
 
   public setPaused(paused: boolean): void {
     this.paused = paused;
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.muted || paused ? 0 : 0.48, this.ctx.currentTime, 0.06);
+    this.syncGainTargets();
+  }
+
+  public setBackgroundSuspended(suspended: boolean): void {
+    this.backgroundSuspended = suspended;
+    this.syncGainTargets();
+    if (!this.ctx) return;
+    if (suspended && this.ctx.state === 'running') {
+      this.ctx.suspend().catch(() => {
+        // Ignore browser autoplay/background suspend rejections
+      });
+    } else if (!suspended && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {
+        // Will resume cleanly on next user interaction via unlock()
+      });
     }
   }
 
@@ -359,7 +426,7 @@ class SynthAudioEngine {
     // Sample-accurate lookahead scheduler (runs every 45ms, schedules 160ms ahead)
     this.schedulerId = window.setInterval(() => {
       if (!this.ctx || this.ctx.state !== 'running') return;
-      if (this.muted || this.paused) {
+      if (this.muted || this.paused || this.backgroundSuspended || this.musicVolume <= 0.005) {
         this.nextNoteTime = this.ctx.currentTime + 0.06;
         return;
       }
@@ -677,13 +744,98 @@ class SynthAudioEngine {
       | 'victory'
       | 'defeat'
       | 'telegraph'
+      | 'footstep'
+      | 'portal'
+      | 'interact'
+      | 'menu_select'
   ): void {
-    if (!this.ctx || !this.sfxGain || this.muted || this.paused) return;
+    const allowWhilePaused = kind === 'menu_select' || kind === 'interact';
+    if (
+      !this.ctx ||
+      !this.sfxGain ||
+      this.muted ||
+      this.backgroundSuspended ||
+      this.sfxVolume <= 0.005 ||
+      (this.paused && !allowWhilePaused)
+    ) {
+      return;
+    }
     if (this.ctx.state !== 'running') return;
 
     const ctx = this.ctx;
     const now = ctx.currentTime;
     const jitter = 0.93 + Math.random() * 0.14;
+
+    if (kind === 'footstep') {
+      if (now - this.lastFootstepAt < 0.24) return;
+      this.lastFootstepAt = now;
+      // Subtle grounded 1980s foley footstep (soft low thump + brief surface grit)
+      this.playFilteredNoise(now, 0.045, 760 * jitter, 220, 0.065, 'bandpass');
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(98 * jitter, now);
+      o.frequency.exponentialRampToValueAtTime(46, now + 0.048);
+      g.gain.setValueAtTime(0.065, now);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + 0.055);
+      o.connect(g);
+      g.connect(this.sfxGain);
+      o.start(now);
+      o.stop(now + 0.06);
+      return;
+    }
+
+    if (kind === 'portal') {
+      // Original dimensional rift whoosh + harmonic shimmer
+      this.playFilteredNoise(now, 0.34, 340, 2100, 0.18, 'bandpass');
+      for (const freq of [164.81, 246.94, 329.63]) {
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.type = 'triangle';
+        o.frequency.setValueAtTime(freq * 0.85, now);
+        o.frequency.exponentialRampToValueAtTime(freq * 1.35, now + 0.3);
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(0.095, now + 0.05);
+        g.gain.exponentialRampToValueAtTime(0.0008, now + 0.36);
+        o.connect(g);
+        g.connect(this.sfxGain);
+        o.start(now);
+        o.stop(now + 0.38);
+      }
+      return;
+    }
+
+    if (kind === 'interact') {
+      // Tactile retro analog switch/latch click + warm harmonic chime
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(340 * jitter, now);
+      o.frequency.exponentialRampToValueAtTime(520 * jitter, now + 0.075);
+      g.gain.setValueAtTime(0.14, now);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + 0.11);
+      o.connect(g);
+      g.connect(this.sfxGain);
+      o.start(now);
+      o.stop(now + 0.12);
+      return;
+    }
+
+    if (kind === 'menu_select') {
+      // Crisp, subtle analog UI tick
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(520 * jitter, now);
+      o.frequency.exponentialRampToValueAtTime(680 * jitter, now + 0.045);
+      g.gain.setValueAtTime(0.085, now);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + 0.06);
+      o.connect(g);
+      g.connect(this.sfxGain);
+      o.start(now);
+      o.stop(now + 0.065);
+      return;
+    }
 
     if (kind === 'attack_melee') {
       // Realistic air whoosh + wooden bat snap

@@ -1,11 +1,23 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { CHARACTERS } from '../game/characters';
 import type { HudSnapshot } from '../game/engine';
 import { getPortraitDataUrl } from '../game/pixelArt';
+import type { VisualSoundCue } from '../game/preferences';
+
+function triggerHaptic(ms: number): void {
+  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    try {
+      navigator.vibrate(ms);
+    } catch {
+      // Ignore platforms that disallow vibration
+    }
+  }
+}
 
 interface GameHudProps {
   hud: HudSnapshot;
   muted: boolean;
+  soundCue: VisualSoundCue | null;
   onToggleMute: () => void;
   onOpenInventory: () => void;
   onOpenCharacters: () => void;
@@ -22,6 +34,7 @@ interface GameHudProps {
 export const GameHud: React.FC<GameHudProps> = ({
   hud,
   muted,
+  soundCue,
   onToggleMute,
   onOpenInventory,
   onOpenCharacters,
@@ -44,12 +57,31 @@ export const GameHud: React.FC<GameHudProps> = ({
   const joyRef = useRef<HTMLDivElement | null>(null);
   const activePointerId = useRef<number | null>(null);
   const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0 });
-  const maxRadius = 38;
+  const [joyActive, setJoyActive] = useState(false);
+
+  // Release virtual stick automatically if window blurs or tab hides
+  useEffect(() => {
+    const resetStick = () => {
+      if (activePointerId.current !== null) {
+        activePointerId.current = null;
+        setJoyActive(false);
+        setKnobOffset({ x: 0, y: 0 });
+        onJoystickChange(0, 0);
+      }
+    };
+    window.addEventListener('blur', resetStick);
+    document.addEventListener('visibilitychange', resetStick);
+    return () => {
+      window.removeEventListener('blur', resetStick);
+      document.removeEventListener('visibilitychange', resetStick);
+    };
+  }, [onJoystickChange]);
 
   const updateStick = (clientX: number, clientY: number) => {
     const el = joyRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
+    const maxRadius = Math.max(28, rect.width * 0.34);
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
     let dx = clientX - cx;
@@ -60,12 +92,19 @@ export const GameHud: React.FC<GameHudProps> = ({
       dy = (dy / dist) * maxRadius;
     }
     setKnobOffset({ x: dx, y: dy });
-    onJoystickChange(dx / maxRadius, dy / maxRadius);
+    const normX = dx / maxRadius;
+    const normY = dy / maxRadius;
+    if (Math.hypot(normX, normY) < 0.12) {
+      onJoystickChange(0, 0);
+    } else {
+      onJoystickChange(normX, normY);
+    }
   };
 
   const handleJoyDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
     activePointerId.current = e.pointerId;
+    setJoyActive(true);
     e.currentTarget.setPointerCapture(e.pointerId);
     updateStick(e.clientX, e.clientY);
   };
@@ -80,23 +119,25 @@ export const GameHud: React.FC<GameHudProps> = ({
     if (activePointerId.current !== e.pointerId) return;
     e.stopPropagation();
     activePointerId.current = null;
+    setJoyActive(false);
     setKnobOffset({ x: 0, y: 0 });
     onJoystickChange(0, 0);
   };
 
-  const blurAndCall = (fn: () => void) => (e: React.MouseEvent<HTMLButtonElement>) => {
+  const blurAndCall = (fn: () => void, hapticMs = 0) => (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     e.currentTarget.blur();
+    if (hapticMs > 0) triggerHaptic(hapticMs);
     fn();
   };
 
   return (
-    <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-3 sm:p-4">
+    <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between safe-pad-hud">
       {/* TOP BAR CLUSTERS */}
       <div className="flex items-start justify-between gap-1.5 sm:gap-2">
         {/* TOP-LEFT: Character Vitality, Energy & Level Cluster */}
         <div
-          className="pointer-events-auto flex items-center gap-2 sm:gap-2.5 rounded-md border border-[#3a222b] px-2 py-1.5 sm:px-2.5 sm:py-2 shadow-lg shadow-black/70"
+          className="pointer-events-auto flex items-center gap-1.5 sm:gap-2.5 rounded-md border border-[#3a222b] px-1.5 py-1.5 sm:px-2.5 sm:py-2 shadow-lg shadow-black/70"
           style={{ backgroundColor: 'rgba(11, 9, 16, 0.88)' }}
         >
           <button
@@ -118,9 +159,9 @@ export const GameHud: React.FC<GameHudProps> = ({
             )}
           </button>
 
-          <div className="w-[106px] sm:w-[164px]">
+          <div className="w-[92px] sm:w-[164px]">
             <div className="flex items-baseline justify-between gap-1 text-xs leading-none mb-1.5">
-              <span className="font-semibold text-[#f5efe8] truncate max-w-[74px] sm:max-w-[105px]">
+              <span className="font-semibold text-[#f5efe8] truncate max-w-[60px] sm:max-w-[105px]">
                 {charDef.name.split(' ')[0]}
               </span>
               <span className="font-mono-num text-[10px] sm:text-[11px] text-[#e8b4bc]">
@@ -193,17 +234,17 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
           ) : (
             <div
-              className="rounded-md border border-[#2c2536] px-3.5 py-1.5 text-center shadow-md shadow-black/70"
+              className="rounded-md border border-[#2c2536] px-3.5 py-1.5 [@media(max-height:440px)]:py-1 text-center shadow-md shadow-black/70"
               style={{ backgroundColor: 'rgba(11, 9, 16, 0.84)' }}
             >
-              <div className="font-display text-xs font-semibold text-[#f5efe8] tracking-wide">
+              <div className="font-display text-xs [@media(max-height:440px)]:text-[11px] font-semibold text-[#f5efe8] tracking-wide">
                 {hud.mapName}
               </div>
-              <div className="text-[11px] text-[#d5c7cc] truncate max-w-[340px]">
+              <div className="text-[11px] [@media(max-height:440px)]:text-[10px] text-[#d5c7cc] truncate max-w-[340px] a11y-readable-sm">
                 Cap. {hud.chapter} · {hud.objectiveText}
               </div>
               {hud.objectiveRouteHint && (
-                <div className="text-[10px] font-medium text-[#fcd34d] truncate max-w-[340px] mt-0.5">
+                <div className="text-[10px] font-medium text-[#fcd34d] truncate max-w-[340px] mt-0.5 [@media(max-height:440px)]:hidden a11y-readable-sm">
                   {hud.objectiveRouteHint}
                 </div>
               )}
@@ -295,13 +336,13 @@ export const GameHud: React.FC<GameHudProps> = ({
             </button>
           </div>
 
-          {/* Live Compact Minimap (Desktop/Tablet) */}
+          {/* Live Compact Minimap (Desktop/Tablet, hidden on short phone landscape) */}
           <button
             type="button"
             tabIndex={-1}
             onClick={blurAndCall(onOpenWorldMap)}
             aria-label="Abrir mapa completo"
-            className="hidden sm:block rounded-md border border-[#3a222b] p-1 shadow-lg shadow-black/75 hover:border-[#ef4444]"
+            className="hidden sm:block [@media(max-height:440px)]:hidden rounded-md border border-[#3a222b] p-1 shadow-lg shadow-black/75 hover:border-[#ef4444]"
             style={{ backgroundColor: 'rgba(9, 8, 14, 0.88)' }}
           >
             <svg
@@ -375,7 +416,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       </div>
 
       {/* Mobile compact objective/boss bar right under top row */}
-      <div className="md:hidden mt-1.5 flex justify-center">
+      <div className="md:hidden mt-1 flex justify-center">
         {hud.activeBoss ? (
           <div
             className="w-full max-w-[300px] rounded border border-[#9f1239] px-2.5 py-1"
@@ -396,15 +437,40 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
         ) : (
           <div
-            className="rounded border border-[#2c2536] px-2.5 py-1 text-[11px] text-[#e2d9d0] max-w-[92vw] text-center"
+            className="rounded border border-[#2c2536] px-2.5 py-1 text-[11px] text-[#e2d9d0] max-w-[92vw] text-center a11y-readable-sm"
             style={{ backgroundColor: 'rgba(11, 9, 16, 0.84)' }}
           >
             <div className="truncate">
               <span className="font-semibold">{hud.mapName}</span> · {hud.objectiveText}
             </div>
             {hud.objectiveRouteHint && (
-              <div className="text-[10px] text-[#fcd34d] truncate">{hud.objectiveRouteHint}</div>
+              <div className="text-[10px] text-[#fcd34d] truncate [@media(max-height:440px)]:hidden">
+                {hud.objectiveRouteHint}
+              </div>
             )}
+          </div>
+        )}
+      </div>
+
+      {/* Accessible Visual Sound Cue (live caption for critical audio signals) */}
+      <div className="mt-1.5 flex justify-center min-h-[24px]" aria-live="polite" aria-atomic="true">
+        {soundCue && (
+          <div
+            role="status"
+            data-testid="visual-sound-cue"
+            className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-0.5 text-[11px] font-semibold shadow-md shadow-black/75 a11y-readable-sm ${
+              soundCue.tone === 'danger'
+                ? 'border-[#e11d48] text-[#ffe4e6]'
+                : soundCue.tone === 'warning'
+                ? 'border-[#f59e0b] text-[#fef3c7]'
+                : soundCue.tone === 'success'
+                ? 'border-[#10b981] text-[#d1fae5]'
+                : 'border-[#38bdf8] text-[#e0f2fe]'
+            }`}
+            style={{ backgroundColor: 'rgba(11, 9, 16, 0.9)' }}
+          >
+            <span aria-hidden="true">♪</span>
+            <span>{soundCue.label}</span>
           </div>
         )}
       </div>
@@ -413,7 +479,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       <div className="flex-1" />
 
       {/* BOTTOM CORNERS: Mobile Virtual Joystick (Left) + Action Buttons (Right) */}
-      <div className="flex items-end justify-between pb-1 sm:pb-2">
+      <div className="flex items-end justify-between gap-2 pb-0.5 sm:pb-1">
         {/* Virtual Analog Joystick */}
         <div
           ref={joyRef}
@@ -422,48 +488,54 @@ export const GameHud: React.FC<GameHudProps> = ({
           onPointerUp={handleJoyUp}
           onPointerCancel={handleJoyUp}
           aria-label="Joystick virtual de movimento"
-          className="pointer-events-auto relative flex h-[112px] w-[112px] items-center justify-center rounded-full border-2 border-[#47303c] touch-none"
-          style={{ backgroundColor: 'rgba(11, 9, 16, 0.62)' }}
+          className={`pointer-events-auto relative flex h-[96px] w-[96px] sm:h-[112px] sm:w-[112px] [@media(max-height:440px)]:h-[90px] [@media(max-height:440px)]:w-[90px] shrink-0 items-center justify-center rounded-full border-2 touch-none transition-colors ${
+            joyActive ? 'border-[#ef4444]' : 'border-[#47303c]'
+          }`}
+          style={{ backgroundColor: 'rgba(11, 9, 16, 0.64)' }}
         >
-          <div className="absolute h-20 w-20 rounded-full border border-[#3a2531]/70 pointer-events-none" />
+          <div className="absolute h-[68%] w-[68%] rounded-full border border-[#3a2531]/70 pointer-events-none" />
+          {/* Subtle cardinal directional pips */}
+          <span className="absolute top-1.5 h-1 w-1 rounded-full bg-[#7f5968] pointer-events-none" aria-hidden="true" />
+          <span className="absolute bottom-1.5 h-1 w-1 rounded-full bg-[#7f5968] pointer-events-none" aria-hidden="true" />
+          <span className="absolute left-1.5 h-1 w-1 rounded-full bg-[#7f5968] pointer-events-none" aria-hidden="true" />
+          <span className="absolute right-1.5 h-1 w-1 rounded-full bg-[#7f5968] pointer-events-none" aria-hidden="true" />
           <div
-            className="h-12 w-12 rounded-full border-2 border-[#ef4444] shadow-md shadow-black/80 pointer-events-none"
+            className="h-10 w-10 sm:h-12 sm:w-12 rounded-full border-2 border-[#ef4444] shadow-md shadow-black/80 pointer-events-none"
             style={{
-              backgroundColor: 'rgba(185, 28, 28, 0.72)',
+              backgroundColor: 'rgba(185, 28, 28, 0.76)',
               transform: `translate(${knobOffset.x}px, ${knobOffset.y}px)`,
             }}
           />
         </div>
 
-        {/* Right Thumb Action Cluster */}
-        <div className="pointer-events-auto flex flex-col items-end gap-2">
-          {/* Contextual Interact Button */}
-          {hud.interactPrompt && (
-            <button
-              type="button"
-              tabIndex={-1}
-              onClick={blurAndCall(onInteract)}
-              className="min-h-[44px] px-4 py-2 rounded-md border border-[#fbbf24] text-[#fef3c7] font-semibold text-xs shadow-lg shadow-black/80 active:scale-95 transition-transform"
-              style={{ backgroundColor: 'rgba(32, 22, 10, 0.92)' }}
-            >
-              Interagir · {hud.interactPrompt}
-            </button>
-          )}
+        {/* Right Thumb Action Cluster (stacked cleanly for zero collision on 390px screens) */}
+        <div className="pointer-events-auto flex flex-col items-end gap-1.5 sm:gap-2 shrink-0">
+          {/* Secondary Row: Contextual Interact + Quick Heal */}
+          <div className="flex items-center justify-end gap-1.5 sm:gap-2">
+            {hud.interactPrompt && (
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={blurAndCall(onInteract, 14)}
+                className="min-h-[40px] sm:min-h-[44px] px-3 sm:px-4 py-1.5 rounded-md border border-[#fbbf24] text-[#fef3c7] font-semibold text-[11px] sm:text-xs shadow-lg shadow-black/80 active:scale-95 transition-transform max-w-[180px] sm:max-w-[260px] truncate touch-manipulation"
+                style={{ backgroundColor: 'rgba(32, 22, 10, 0.92)' }}
+              >
+                Interagir · {hud.interactPrompt}
+              </button>
+            )}
 
-          <div className="flex items-end gap-2">
-            {/* Quick-Heal Button */}
             {hud.quickHealItem && (
               <button
                 type="button"
                 tabIndex={-1}
-                onClick={blurAndCall(onQuickHeal)}
+                onClick={blurAndCall(onQuickHeal, 16)}
                 aria-label={
                   hud.curseActive
                     ? `Curar maldição com ${hud.quickHealItem.name}`
                     : `Cura rápida: ${hud.quickHealItem.name} (x${hud.quickHealItem.quantity})`
                 }
                 title={`${hud.quickHealItem.name} (x${hud.quickHealItem.quantity}) [H]`}
-                className={`relative flex h-[48px] w-[48px] flex-col items-center justify-center rounded-full border-2 shadow-lg shadow-black/80 active:scale-90 transition-transform ${
+                className={`relative flex h-[44px] w-[44px] sm:h-[48px] sm:w-[48px] flex-col items-center justify-center rounded-full border-2 shadow-lg shadow-black/80 active:scale-90 transition-transform touch-manipulation ${
                   hud.curseActive || hpPct < 45
                     ? 'border-[#fbbf24] text-[#fef3c7]'
                     : 'border-[#10b981] text-[#d1fae5]'
@@ -475,57 +547,72 @@ export const GameHud: React.FC<GameHudProps> = ({
                       : 'rgba(8, 30, 24, 0.88)',
                 }}
               >
-                <span className="text-[10px] font-bold leading-none">CURA</span>
-                <span className="font-mono-num text-[9px] text-[#6ee7b7] mt-0.5">H</span>
+                <span className="text-[9px] sm:text-[10px] font-bold leading-none">CURA</span>
+                <span className="hidden sm:inline [@media(max-height:440px)]:hidden font-mono-num text-[8px] sm:text-[9px] text-[#6ee7b7] mt-0.5">
+                  H
+                </span>
                 <span className="absolute -top-1 -right-1 rounded-full bg-[#10b981] px-1.5 py-0.5 font-mono-num text-[9px] font-bold leading-none text-[#04120e]">
                   {hud.quickHealItem.quantity}
                 </span>
               </button>
             )}
+          </div>
 
+          {/* Primary Combat Row: Dodge, Special, Attack */}
+          <div className="flex items-end gap-1.5 sm:gap-2">
             {/* Dodge Roll Button */}
             <button
               type="button"
               tabIndex={-1}
-              onClick={blurAndCall(onDodge)}
+              onClick={blurAndCall(onDodge, 12)}
               aria-label="Esquivar"
-              className="flex h-[54px] w-[54px] flex-col items-center justify-center rounded-full border-2 border-[#38bdf8] text-[#e0f2fe] shadow-lg shadow-black/80 active:scale-90 transition-transform"
+              className="flex h-[46px] w-[46px] sm:h-[54px] sm:w-[54px] [@media(max-height:440px)]:h-[44px] [@media(max-height:440px)]:w-[44px] flex-col items-center justify-center rounded-full border-2 border-[#38bdf8] text-[#e0f2fe] shadow-lg shadow-black/80 active:scale-90 transition-transform touch-manipulation"
               style={{ backgroundColor: 'rgba(12, 24, 38, 0.86)' }}
             >
-              <span className="text-[11px] font-bold leading-none">ESQ</span>
-              <span className="font-mono-num text-[9px] text-[#7dd3fc] mt-0.5">Shift</span>
+              <span className="text-[10px] sm:text-[11px] [@media(max-height:440px)]:text-[10px] font-bold leading-none">
+                ESQ
+              </span>
+              <span className="hidden sm:inline [@media(max-height:440px)]:hidden font-mono-num text-[9px] text-[#7dd3fc] mt-0.5">
+                Shift
+              </span>
             </button>
 
             {/* Special Ability Button with live Cooldown */}
             <button
               type="button"
               tabIndex={-1}
-              onClick={blurAndCall(onSpecial)}
+              onClick={blurAndCall(onSpecial, 20)}
               aria-label={`Habilidade Especial: ${charDef.specialName}`}
-              className={`flex h-[60px] w-[60px] flex-col items-center justify-center rounded-full border-2 shadow-lg shadow-black/80 active:scale-90 transition-transform ${
+              className={`flex h-[52px] w-[52px] sm:h-[60px] sm:w-[60px] [@media(max-height:440px)]:h-[48px] [@media(max-height:440px)]:w-[48px] flex-col items-center justify-center rounded-full border-2 shadow-lg shadow-black/80 active:scale-90 transition-transform touch-manipulation ${
                 hud.specialCooldown > 0
                   ? 'border-[#523b45] text-[#a3949c]'
                   : 'border-[#f59e0b] text-[#fef3c7]'
               }`}
               style={{ backgroundColor: 'rgba(28, 16, 12, 0.88)' }}
             >
-              <span className="text-[11px] font-bold leading-none">
+              <span className="text-[10px] sm:text-[11px] [@media(max-height:440px)]:text-[10px] font-bold leading-none">
                 {hud.specialCooldown > 0 ? `${hud.specialCooldown.toFixed(1)}s` : 'ESP'}
               </span>
-              <span className="font-mono-num text-[9px] text-[#fcd34d] mt-0.5">Q</span>
+              <span className="hidden sm:inline [@media(max-height:440px)]:hidden font-mono-num text-[9px] text-[#fcd34d] mt-0.5">
+                Q
+              </span>
             </button>
 
             {/* Primary Attack Button */}
             <button
               type="button"
               tabIndex={-1}
-              onClick={blurAndCall(onAttack)}
+              onClick={blurAndCall(onAttack, 16)}
               aria-label={`Atacar com ${charDef.weaponName}`}
-              className="flex h-[72px] w-[72px] flex-col items-center justify-center rounded-full border-2 border-[#ef4444] text-white shadow-xl shadow-black/85 active:scale-90 transition-transform"
+              className="flex h-[64px] w-[64px] sm:h-[72px] sm:w-[72px] [@media(max-height:440px)]:h-[58px] [@media(max-height:440px)]:w-[58px] flex-col items-center justify-center rounded-full border-2 border-[#ef4444] text-white shadow-xl shadow-black/85 active:scale-90 transition-transform touch-manipulation"
               style={{ backgroundColor: 'rgba(153, 27, 27, 0.88)' }}
             >
-              <span className="text-xs font-bold leading-none">ATACAR</span>
-              <span className="font-mono-num text-[9px] text-[#fecdd3] mt-1">Espaço</span>
+              <span className="text-[11px] sm:text-xs [@media(max-height:440px)]:text-[10px] font-bold leading-none">
+                ATACAR
+              </span>
+              <span className="hidden sm:inline [@media(max-height:440px)]:hidden font-mono-num text-[9px] text-[#fecdd3] mt-1">
+                Espaço
+              </span>
             </button>
           </div>
         </div>
