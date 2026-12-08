@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   addItemToInventory,
+  applyPartyXpGain,
   applyXpGain,
   calculateDamage,
   canAcquireAttackToken,
@@ -12,6 +13,7 @@ import {
   normalizeDirection,
   parseSaveData,
   resolveCircleTileMovement,
+  selectBestQuickHealItem,
   serializeSaveData,
   unlockSkillNode,
   validatePuzzleAnswer,
@@ -165,3 +167,43 @@ test('JSON save serialization round-trips cleanly and rejects corrupted payloads
   assert.equal(parseSaveData('{invalid json'), null);
   assert.equal(parseSaveData(JSON.stringify({ activeCharacter: 'unknown' })), null);
 });
+
+test('applyPartyXpGain awards full XP to active character and 50% passive XP to bench party members', () => {
+  const save = createNewSaveData('eleven');
+  const res = applyPartyXpGain(save.characterProgress, 'eleven', 120, 0.5);
+
+  assert.equal(res.activeLeveledUp, true);
+  assert.equal(res.nextAll.eleven.level, 2);
+  assert.equal(res.nextAll.eleven.xp, 20);
+
+  for (const cid of CHARACTER_ORDER) {
+    if (cid === 'eleven') continue;
+    assert.equal(res.nextAll[cid].xp, 60, `Bench character ${cid} should receive 50% passive XP`);
+  }
+});
+
+test('selectBestQuickHealItem prioritizes curse removal, then HP healing, then energy recovery', () => {
+  const save = createNewSaveData('max');
+  const withAll = addItemToInventory(
+    addItemToInventory(save.inventory, 'walkman_tape', 1),
+    'medkit',
+    1
+  );
+
+  // Under Vecna curse -> Walkman tape first
+  const cursePick = selectBestQuickHealItem(withAll, 80, 120, 80, 120, true);
+  assert.equal(cursePick?.id, 'walkman_tape');
+
+  // Heavy HP loss -> Medkit first
+  const lowHpPick = selectBestQuickHealItem(withAll, 30, 120, 100, 120, false);
+  assert.equal(lowHpPick?.id, 'medkit');
+
+  // Full HP but low energy -> New Coke first
+  const lowEnergyPick = selectBestQuickHealItem(withAll, 120, 120, 40, 120, false);
+  assert.equal(lowEnergyPick?.id, 'new_coke');
+
+  // Empty consumables -> null
+  const noConsumables = withAll.filter((i) => i.category !== 'consumable');
+  assert.equal(selectBestQuickHealItem(noConsumables, 40, 120, 40, 120, false), null);
+});
+

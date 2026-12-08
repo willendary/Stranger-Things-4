@@ -381,11 +381,17 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
 /* -------------------------------------------------------------------------- */
 interface WorldMapModalProps {
   save: SaveGameData;
+  objectiveTargetMap?: MapId;
   onFastTravel: (mapId: MapId) => void;
   onClose: () => void;
 }
 
-export const WorldMapModal: React.FC<WorldMapModalProps> = ({ save, onFastTravel, onClose }) => {
+export const WorldMapModal: React.FC<WorldMapModalProps> = ({
+  save,
+  objectiveTargetMap,
+  onFastTravel,
+  onClose,
+}) => {
   const quests = buildQuests(
     save.flags,
     save.solvedPuzzles,
@@ -454,12 +460,24 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({ save, onFastTravel
               const mapDef = GAME_MAPS[node.id];
               const discovered = save.discoveredMaps.includes(node.id);
               const isHere = save.currentMap === node.id;
+              const isObjective = objectiveTargetMap === node.id;
+              const shortName = mapDef.name.split('—')[0].trim();
+              const visibleLabel = discovered || isObjective ? shortName : '???';
               return (
                 <button
                   key={node.id}
                   type="button"
                   disabled={!discovered || isHere}
                   onClick={() => onFastTravel(node.id)}
+                  aria-label={
+                    isHere
+                      ? `${shortName} (Posição atual${isObjective ? ', Objetivo ativo' : ''})`
+                      : isObjective
+                      ? `${shortName} (Destino do objetivo atual${discovered ? ', clique para viagem rápida' : ', explore a pé para desbloquear'})`
+                      : discovered
+                      ? `Viagem rápida para ${shortName}`
+                      : 'Região ainda não descoberta'
+                  }
                   style={{
                     left: `${node.xPct}%`,
                     top: `${node.yPct}%`,
@@ -467,13 +485,24 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({ save, onFastTravel
                   }}
                   className={`absolute px-2.5 py-1.5 rounded text-[11px] font-semibold border whitespace-nowrap transition-transform ${
                     isHere
-                      ? 'bg-[#dc2626] border-[#fecdd3] text-white z-10'
+                      ? isObjective
+                        ? 'bg-[#dc2626] border-[#fbbf24] text-white z-10'
+                        : 'bg-[#dc2626] border-[#fecdd3] text-white z-10'
+                      : isObjective
+                      ? discovered
+                        ? 'bg-[#2a1d0c] border-[#fbbf24] text-[#fef3c7] hover:bg-[#3c2a12] z-10'
+                        : 'bg-[#21170b] border-[#f59e0b] text-[#fde68a] cursor-not-allowed z-10'
                       : discovered
                       ? 'bg-[#1a1524] border-[#614a6e] text-[#f2ece4] hover:border-[#ef4444]'
                       : 'bg-[#100e17] border-[#251f2e] text-[#6b6070] cursor-not-allowed'
                   }`}
                 >
-                  {discovered ? mapDef.name.split('—')[0].trim() : '???'}
+                  {isObjective && (
+                    <span className="inline-block mr-1 text-[#fbbf24]" aria-hidden="true">
+                      ★
+                    </span>
+                  )}
+                  {visibleLabel}
                 </button>
               );
             })}

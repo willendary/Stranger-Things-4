@@ -15,6 +15,7 @@ import {
 } from './rules';
 import {
   buildQuests,
+  computeObjectiveGuidance,
   DIALOGUES,
   getActiveObjectiveText,
   ITEM_CATALOG,
@@ -412,3 +413,108 @@ test('switching among all 6 playable characters preserves independent progressio
     assert.ok(stats.maxHp > 0 && stats.attack > 0 && stats.speed > 0);
   }
 });
+
+test('computeObjectiveGuidance guides players across all 7 chapters both on-map and cross-map via BFS', () => {
+  const save = createNewSaveData('eleven');
+
+  // Cap 1: On hawkins -> points straight to Robin Buckley
+  const g1 = computeObjectiveGuidance(save);
+  assert.equal(g1.chapter, 1);
+  assert.equal(g1.targetMap, 'hawkins');
+  assert.ok(g1.targetWorldPos, 'Chapter 1 should provide exact world coordinates for Robin');
+  assert.equal(g1.routeHint, null);
+
+  // Cap 2: Still in hawkins after talking to Robin -> BFS points to school portal
+  save.flags.met_robin = true;
+  const g2FromHawkins = computeObjectiveGuidance(save);
+  assert.equal(g2FromHawkins.chapter, 2);
+  assert.equal(g2FromHawkins.targetMap, 'school');
+  assert.ok(g2FromHawkins.targetWorldPos);
+  assert.match(g2FromHawkins.routeHint || '', /Hawkins High School/i);
+
+  // Cap 2: Once inside school -> points to counselor notes, then frequency lock
+  save.currentMap = 'school';
+  const g2InSchool = computeObjectiveGuidance(save);
+  assert.equal(g2InSchool.routeHint, null);
+  assert.ok(g2InSchool.targetWorldPos);
+
+  // Cap 3: School solved -> from school routes back through hawkins toward Creel House
+  save.collectedDocuments.push('doc_counselor_notes');
+  save.solvedPuzzles.push('school_lock');
+  save.flags.school_lock_solved = true;
+  const g3FromSchool = computeObjectiveGuidance(save);
+  assert.equal(g3FromSchool.chapter, 3);
+  assert.equal(g3FromSchool.targetMap, 'creel_house');
+  assert.ok(g3FromSchool.targetWorldPos);
+  assert.ok(g3FromSchool.routeHint);
+
+  // Cap 5: Underground Alpha Demogorgon -> from lab routes to underground
+  save.collectedDocuments.push('doc_creel_diary', 'doc_nina_dossier');
+  save.solvedPuzzles.push('creel_clock', 'lab_terminal');
+  save.flags.creel_clock_solved = true;
+  save.flags.met_hopper = true;
+  save.flags.lab_terminal_solved = true;
+  save.currentMap = 'lab';
+  const g5 = computeObjectiveGuidance(save);
+  assert.equal(g5.chapter, 5);
+  assert.equal(g5.targetMap, 'underground');
+  assert.ok(g5.targetWorldPos);
+  assert.ok(g5.routeHint);
+
+  // Cap 6 & 7: Inside Upside Down -> guides to psychic anchors and finally Vecna
+  save.defeatedBosses.push('alpha_demogorgon');
+  save.flags.alpha_demogorgon_defeated = true;
+  save.currentMap = 'upside_down';
+  const g6 = computeObjectiveGuidance(save);
+  assert.equal(g6.chapter, 6);
+  assert.equal(g6.targetMap, 'upside_down');
+  assert.ok(g6.targetWorldPos);
+
+  save.flags.anchor_1 = true;
+  save.flags.anchor_2 = true;
+  save.flags.anchor_3 = true;
+  const g7 = computeObjectiveGuidance(save);
+  assert.equal(g7.chapter, 7);
+  assert.equal(g7.targetMap, 'upside_down');
+  assert.ok(g7.targetWorldPos);
+});
+
+test('Cemetery Upside Down rift is gated by alpha_demogorgon_defeated and enemies keep safe clearance from spawns and portal landings', () => {
+  const cemPortal = GAME_MAPS.cemetery.portals.find((p) => p.id === 'p_cem_upsidedown');
+  assert.ok(cemPortal);
+  assert.equal(cemPortal.requiredFlag, 'alpha_demogorgon_defeated');
+
+  const MIN_SAFE_DIST = 135;
+
+  // Gather incoming portal landing coordinates per map
+  const landingsByMap = new Map<MapId, Array<{ label: string; x: number; y: number }>>();
+  for (const map of Object.values(GAME_MAPS)) {
+    landingsByMap.set(map.id, [
+      { label: 'defaultSpawn', x: map.defaultSpawn.x, y: map.defaultSpawn.y },
+      { label: 'checkpointPos', x: map.checkpointPos.x, y: map.checkpointPos.y },
+    ]);
+  }
+  for (const map of Object.values(GAME_MAPS)) {
+    for (const portal of map.portals) {
+      landingsByMap.get(portal.targetMap)?.push({
+        label: `portal:${portal.id}`,
+        x: portal.targetX,
+        y: portal.targetY,
+      });
+    }
+  }
+
+  for (const map of Object.values(GAME_MAPS)) {
+    const safePoints = landingsByMap.get(map.id) || [];
+    for (const enemy of map.enemySpawns) {
+      for (const sp of safePoints) {
+        const dist = Math.hypot(enemy.x - sp.x, enemy.y - sp.y);
+        assert.ok(
+          dist >= MIN_SAFE_DIST,
+          `Map ${map.id} enemy "${enemy.id}" spawns too close (${Math.round(dist)}px < ${MIN_SAFE_DIST}px) to ${sp.label}`
+        );
+      }
+    }
+  }
+});
+

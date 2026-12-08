@@ -1,9 +1,24 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { synthAudio } from '../game/audio';
 import { getPortraitDataUrl } from '../game/pixelArt';
 import { validatePuzzleAnswer } from '../game/rules';
 import { DIALOGUES, LORE_DOCUMENTS } from '../game/story';
 import type { PuzzleId } from '../game/types';
+
+const PUZZLE_CLUE_DOC: Record<PuzzleId, { docId: string; missingTip: string }> = {
+  school_lock: {
+    docId: 'doc_counselor_notes',
+    missingTip: 'Dica: leia as Fichas da Conselheira Kelley na sala ao lado.',
+  },
+  creel_clock: {
+    docId: 'doc_creel_diary',
+    missingTip: 'Dica: procure o Diário de Victor Creel na sala da Mansão Creel.',
+  },
+  lab_terminal: {
+    docId: 'doc_nina_dossier',
+    missingTip: 'Dica: encontre o Dossiê do Sujeito 001 no Laboratório de Hawkins.',
+  },
+};
 
 interface DialogueModalProps {
   dialogueId: string;
@@ -14,18 +29,38 @@ export const DialogueModal: React.FC<DialogueModalProps> = ({ dialogueId, onComp
   const seq = DIALOGUES[dialogueId];
   const [lineIdx, setLineIdx] = useState(0);
 
-  if (!seq) return null;
-  const line = seq.lines[lineIdx];
-  const isLast = lineIdx >= seq.lines.length - 1;
+  useEffect(() => {
+    setLineIdx(0);
+  }, [dialogueId]);
 
-  const handleNext = () => {
+  const isLast = seq ? lineIdx >= seq.lines.length - 1 : true;
+
+  const handleNext = useCallback(() => {
+    if (!seq) return;
     synthAudio.playSfx('pickup');
     if (isLast) {
       onComplete(dialogueId);
     } else {
       setLineIdx((prev) => prev + 1);
     }
-  };
+  }, [seq, isLast, onComplete, dialogueId]);
+
+  useEffect(() => {
+    if (!seq) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      if (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyE') {
+        e.preventDefault();
+        e.stopPropagation();
+        handleNext();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [seq, handleNext]);
+
+  if (!seq) return null;
+  const line = seq.lines[lineIdx];
 
   return (
     <div
@@ -63,7 +98,7 @@ export const DialogueModal: React.FC<DialogueModalProps> = ({ dialogueId, onComp
                 onClick={handleNext}
                 className="min-h-[44px] px-5 py-2 rounded-md bg-[#dc2626] hover:bg-[#b91c1c] text-white text-sm font-semibold transition-colors whitespace-nowrap"
               >
-                {isLast ? 'Concluir Diálogo' : 'Continuar'}
+                {isLast ? 'Concluir Diálogo [Enter]' : 'Continuar [Enter]'}
               </button>
             </div>
           </div>
@@ -80,6 +115,21 @@ interface DocumentModalProps {
 
 export const DocumentModal: React.FC<DocumentModalProps> = ({ documentId, onClose }) => {
   const doc = LORE_DOCUMENTS[documentId];
+
+  useEffect(() => {
+    if (!doc) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      if (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyE') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [doc, onClose]);
+
   if (!doc) return null;
 
   return (
@@ -110,7 +160,7 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({ documentId, onClos
             onClick={onClose}
             className="min-h-[44px] px-5 py-2 rounded-md bg-[#dc2626] hover:bg-[#b91c1c] text-white text-sm font-semibold"
           >
-            Guardar no Diário
+            Guardar no Diário [Enter]
           </button>
         </div>
       </div>
@@ -120,36 +170,65 @@ export const DocumentModal: React.FC<DocumentModalProps> = ({ documentId, onClos
 
 interface PuzzleModalProps {
   puzzleId: PuzzleId;
+  collectedDocuments?: string[];
   onSolved: (puzzleId: PuzzleId) => void;
   onClose: () => void;
 }
 
-export const PuzzleModal: React.FC<PuzzleModalProps> = ({ puzzleId, onSolved, onClose }) => {
+export const PuzzleModal: React.FC<PuzzleModalProps> = ({
+  puzzleId,
+  collectedDocuments = [],
+  onSolved,
+  onClose,
+}) => {
   const [seq, setSeq] = useState<string[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const pushInput = (val: string, targetLen: number) => {
-    setErrorMsg(null);
-    if (puzzleId === 'creel_clock') {
-      synthAudio.playSfx('clock_chime');
-    } else {
-      synthAudio.playSfx('pickup');
-    }
+  const clueMeta = PUZZLE_CLUE_DOC[puzzleId];
+  const hasClueDoc = clueMeta ? collectedDocuments.includes(clueMeta.docId) : false;
+  const clueDoc = clueMeta ? LORE_DOCUMENTS[clueMeta.docId] : undefined;
 
-    const next = [...seq, val];
-    setSeq(next);
-
-    if (next.length >= targetLen) {
-      if (validatePuzzleAnswer(puzzleId, next)) {
-        synthAudio.playSfx('puzzle_ok');
-        onSolved(puzzleId);
+  const pushInput = useCallback(
+    (val: string, targetLen: number) => {
+      setErrorMsg(null);
+      if (puzzleId === 'creel_clock') {
+        synthAudio.playSfx('clock_chime');
       } else {
+        synthAudio.playSfx('pickup');
+      }
+
+      const next = [...seq, val];
+      if (next.length >= targetLen) {
+        if (validatePuzzleAnswer(puzzleId, next)) {
+          setSeq(next);
+          synthAudio.playSfx('puzzle_ok');
+          onSolved(puzzleId);
+          return;
+        }
         synthAudio.playSfx('puzzle_fail');
         setErrorMsg('Sequência incorreta! Consulte os documentos encontrados na área.');
         setSeq([]);
+        return;
       }
-    }
-  };
+      setSeq(next);
+    },
+    [seq, puzzleId, onSolved]
+  );
+
+  useEffect(() => {
+    if (puzzleId !== 'lab_terminal') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key >= '0' && e.key <= '9') {
+        e.preventDefault();
+        pushInput(e.key, 4);
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        setSeq((prev) => prev.slice(0, -1));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [puzzleId, pushInput]);
 
   return (
     <div
@@ -163,6 +242,18 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({ puzzleId, onSolved, on
         className="w-full max-w-md rounded-lg border border-[#7f1d1d] p-6 shadow-2xl shadow-black"
         style={{ backgroundColor: '#100c14' }}
       >
+        {hasClueDoc && clueDoc?.hint ? (
+          <div className="mb-4 rounded-md border border-[#92400e] bg-[#211509] px-3 py-2 text-xs text-[#fde68a]">
+            <div className="font-semibold text-[#fbbf24] mb-0.5">Pista do Diário · {clueDoc.title}</div>
+            <div>{clueDoc.hint}</div>
+          </div>
+        ) : (
+          clueMeta && (
+            <div className="mb-4 rounded-md border border-[#2d2336] bg-[#16111e] px-3 py-2 text-[11px] text-[#b8abb4]">
+              {clueMeta.missingTip}
+            </div>
+          )
+        )}
         {puzzleId === 'school_lock' && (
           <>
             <h2 className="font-display text-xl font-bold text-[#f5efe8] mb-1">

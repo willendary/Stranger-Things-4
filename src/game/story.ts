@@ -1,4 +1,12 @@
-import type { DialogueSequence, InventoryItem, LoreDocument, QuestDefinition } from './types';
+import { GAME_MAPS } from './maps';
+import type {
+  DialogueSequence,
+  InventoryItem,
+  LoreDocument,
+  MapId,
+  QuestDefinition,
+  SaveGameData,
+} from './types';
 
 export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'quantity'>> = {
   eggo: {
@@ -410,4 +418,180 @@ export function getActiveObjectiveText(
     }
   }
   return { chapter: 7, text: 'Fenda selada — Hawkins está salva!' };
+}
+
+export interface ObjectiveGuidance {
+  chapter: number;
+  text: string;
+  targetMap: MapId;
+  routeHint: string | null;
+  targetWorldPos: { x: number; y: number } | null;
+  targetLabel: string | null;
+}
+
+function findNextPortalToward(
+  fromMap: MapId,
+  toMap: MapId,
+  flags: Record<string, boolean>
+): { portalX: number; portalY: number; label: string; nextMap: MapId } | null {
+  if (fromMap === toMap) return null;
+
+  // First try respecting locked portals; fallback to full graph if needed
+  for (const respectLocks of [true, false]) {
+    const visited = new Set<MapId>([fromMap]);
+    const queue: Array<{
+      mapId: MapId;
+      firstPortal: { portalX: number; portalY: number; label: string; nextMap: MapId } | null;
+    }> = [{ mapId: fromMap, firstPortal: null }];
+
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      const mapDef = GAME_MAPS[current.mapId];
+      for (const portal of mapDef.portals) {
+        if (respectLocks && portal.requiredFlag && !flags[portal.requiredFlag]) {
+          continue;
+        }
+        const firstStep = current.firstPortal ?? {
+          portalX: portal.x,
+          portalY: portal.y,
+          label: portal.label,
+          nextMap: portal.targetMap,
+        };
+        if (portal.targetMap === toMap) {
+          return firstStep;
+        }
+        if (!visited.has(portal.targetMap)) {
+          visited.add(portal.targetMap);
+          queue.push({ mapId: portal.targetMap, firstPortal: firstStep });
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Pure deterministic waypoint solver for all 7 campaign chapters across all 8 maps.
+ * Returns the exact interactable/boss target when on the objective map, or the optimal
+ * unlocked exit portal leading toward the objective map via BFS.
+ */
+export function computeObjectiveGuidance(
+  save: Pick<
+    SaveGameData,
+    'currentMap' | 'flags' | 'solvedPuzzles' | 'defeatedBosses' | 'collectedDocuments'
+  >
+): ObjectiveGuidance {
+  const { currentMap, flags, solvedPuzzles, defeatedBosses, collectedDocuments } = save;
+  const active = getActiveObjectiveText(flags, solvedPuzzles, defeatedBosses, collectedDocuments);
+
+  let targetMap: MapId = 'hawkins';
+  let targetInteractableId: string | null = null;
+  let targetEnemyKind: string | null = null;
+
+  if (!flags.met_robin) {
+    targetMap = 'hawkins';
+    targetInteractableId = 'npc_robin';
+  } else if (!collectedDocuments.includes('doc_counselor_notes')) {
+    targetMap = 'school';
+    targetInteractableId = 'doc_school_notes';
+  } else if (!solvedPuzzles.includes('school_lock')) {
+    targetMap = 'school';
+    targetInteractableId = 'puz_school_lock';
+  } else if (!collectedDocuments.includes('doc_creel_diary')) {
+    targetMap = 'creel_house';
+    targetInteractableId = 'doc_creel';
+  } else if (!solvedPuzzles.includes('creel_clock')) {
+    targetMap = 'creel_house';
+    targetInteractableId = 'puz_creel_clock';
+  } else if (!flags.met_hopper) {
+    targetMap = 'lab';
+    targetInteractableId = 'npc_hopper';
+  } else if (!solvedPuzzles.includes('lab_terminal')) {
+    targetMap = 'lab';
+    targetInteractableId = collectedDocuments.includes('doc_nina_dossier')
+      ? 'puz_lab_nina'
+      : 'doc_lab_001';
+  } else if (!defeatedBosses.includes('alpha_demogorgon')) {
+    targetMap = 'underground';
+    targetEnemyKind = 'alpha_demogorgon';
+  } else if (!flags.anchor_1 || !flags.anchor_2 || !flags.anchor_3) {
+    targetMap = 'upside_down';
+    targetInteractableId = !flags.anchor_1
+      ? 'anchor_1'
+      : !flags.anchor_2
+      ? 'anchor_2'
+      : 'anchor_3';
+  } else if (!defeatedBosses.includes('vecna')) {
+    targetMap = 'upside_down';
+    targetEnemyKind = 'vecna';
+  } else {
+    return {
+      chapter: 7,
+      text: active.text,
+      targetMap: currentMap,
+      routeHint: null,
+      targetWorldPos: null,
+      targetLabel: null,
+    };
+  }
+
+  if (currentMap !== targetMap) {
+    const nextPortal = findNextPortalToward(currentMap, targetMap, flags);
+    if (nextPortal) {
+      return {
+        chapter: active.chapter,
+        text: active.text,
+        targetMap,
+        routeHint: `Saída: ${nextPortal.label}`,
+        targetWorldPos: { x: nextPortal.portalX, y: nextPortal.portalY },
+        targetLabel: nextPortal.label,
+      };
+    }
+    return {
+      chapter: active.chapter,
+      text: active.text,
+      targetMap,
+      routeHint: `Destino: ${GAME_MAPS[targetMap].name}`,
+      targetWorldPos: null,
+      targetLabel: GAME_MAPS[targetMap].name,
+    };
+  }
+
+  const mapDef = GAME_MAPS[currentMap];
+  if (targetInteractableId) {
+    const found = mapDef.interactables.find((it) => it.id === targetInteractableId);
+    if (found) {
+      return {
+        chapter: active.chapter,
+        text: active.text,
+        targetMap,
+        routeHint: null,
+        targetWorldPos: { x: found.x, y: found.y },
+        targetLabel: found.label,
+      };
+    }
+  }
+
+  if (targetEnemyKind) {
+    const boss = mapDef.enemySpawns.find((sp) => sp.kind === targetEnemyKind);
+    if (boss) {
+      return {
+        chapter: active.chapter,
+        text: active.text,
+        targetMap,
+        routeHint: null,
+        targetWorldPos: { x: boss.x, y: boss.y },
+        targetLabel: targetEnemyKind === 'vecna' ? 'Vecna (001)' : 'Demogorgon Alfa',
+      };
+    }
+  }
+
+  return {
+    chapter: active.chapter,
+    text: active.text,
+    targetMap,
+    routeHint: null,
+    targetWorldPos: null,
+    targetLabel: null,
+  };
 }

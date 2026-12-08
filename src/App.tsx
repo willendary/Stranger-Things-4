@@ -28,6 +28,7 @@ import {
   parseSaveData,
   SAVE_BACKUP_STORAGE_KEY,
   SAVE_STORAGE_KEY,
+  selectBestQuickHealItem,
   serializeSaveData,
   unlockSkillNode,
 } from './game/rules';
@@ -267,6 +268,9 @@ export default function App() {
           engineRef.current?.setPaused(true);
           setOverlay({ type: 'worldmap' });
         }
+      } else if (e.code === 'KeyH' && !overlayRef.current) {
+        e.preventDefault();
+        quickHealRef.current();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -327,7 +331,9 @@ export default function App() {
       if (seq && engine) {
         const snap = engine.getSaveSnapshot();
         const nextFlags = { ...snap.flags };
+        const isFirstCompletion = !snap.flags[`xp_dialogue_${dialogueId}`];
         if (seq.onCompleteFlag) nextFlags[seq.onCompleteFlag] = true;
+        nextFlags[`xp_dialogue_${dialogueId}`] = true;
 
         let nextInv = snap.inventory;
         if (seq.grantItemId && !snap.flags[`granted_${dialogueId}`]) {
@@ -340,6 +346,16 @@ export default function App() {
           nextDocs = [...nextDocs, seq.grantDocumentId];
         }
 
+        const dialogueXpTable: Record<string, number> = {
+          intro_robin: 80,
+          eddie_forest: 65,
+          joyce_cemetery: 75,
+          hopper_lab: 70,
+          creel_whisper: 45,
+          vecna_confrontation: 50,
+        };
+        const rewardXp = isFirstCompletion ? dialogueXpTable[dialogueId] || 40 : 0;
+
         const nextSave: SaveGameData = {
           ...snap,
           flags: nextFlags,
@@ -349,8 +365,17 @@ export default function App() {
         };
         setSaveData(nextSave);
         engine.applySave(nextSave, false);
-        engine.persistAutoSave();
-        showNotice(`Objetivo atualizado: ${seq.title}`, 'success');
+        if (rewardXp > 0) {
+          engine.awardExternalXp(rewardXp);
+        } else {
+          engine.persistAutoSave();
+        }
+        showNotice(
+          rewardXp > 0
+            ? `Objetivo atualizado: ${seq.title} (+${rewardXp} XP)`
+            : `Objetivo atualizado: ${seq.title}`,
+          'success'
+        );
       }
       setOverlay(null);
       engineRef.current?.setPaused(false);
@@ -363,28 +388,35 @@ export default function App() {
       const engine = engineRef.current;
       if (!engine) return;
       const snap = engine.getSaveSnapshot();
-      const nextSolved = snap.solvedPuzzles.includes(puzzleId)
-        ? snap.solvedPuzzles
-        : [...snap.solvedPuzzles, puzzleId];
+      const alreadySolved = snap.solvedPuzzles.includes(puzzleId);
+      const nextSolved = alreadySolved ? snap.solvedPuzzles : [...snap.solvedPuzzles, puzzleId];
       const nextFlags = { ...snap.flags };
       let nextInv = snap.inventory;
       let nextChapter = snap.chapter;
       let msg = 'Enigma resolvido!';
+      let rewardXp = 0;
 
       if (puzzleId === 'school_lock') {
         nextFlags.school_lock_solved = true;
-        nextInv = addItemToInventory(nextInv, 'walkman_tape', 1);
+        if (!alreadySolved) {
+          nextInv = addItemToInventory(nextInv, 'walkman_tape', 1);
+          rewardXp = 120;
+        }
         nextChapter = Math.max(nextChapter, 3);
-        msg = 'Arquivo da Escola aberto! Siga para a Casa Creel a oeste de Hawkins.';
+        msg = 'Arquivo da Escola aberto (+120 XP)! Siga para a Casa Creel a oeste de Hawkins.';
       } else if (puzzleId === 'creel_clock') {
         nextFlags.creel_clock_solved = true;
+        if (!alreadySolved) rewardXp = 160;
         nextChapter = Math.max(nextChapter, 4);
-        msg = 'Relógio Creel alinhado! A fenda do Cemitério enfraqueceu e o Laboratório aguarda.';
+        msg = 'Relógio Creel alinhado (+160 XP)! Siga a leste pela Floresta até o Laboratório.';
       } else if (puzzleId === 'lab_terminal') {
         nextFlags.lab_terminal_solved = true;
-        nextInv = addItemToInventory(nextInv, 'lab_keycard', 1);
+        if (!alreadySolved) {
+          nextInv = addItemToInventory(nextInv, 'lab_keycard', 1);
+          rewardXp = 190;
+        }
         nextChapter = Math.max(nextChapter, 5);
-        msg = 'Terminal NINA desbloqueado! O elevador para os Túneis Subterrâneos está aberto!';
+        msg = 'Terminal NINA desbloqueado (+190 XP)! O elevador para os Túneis Subterrâneos abriu!';
       }
 
       const nextSave: SaveGameData = {
@@ -395,13 +427,17 @@ export default function App() {
         chapter: nextChapter,
         stats: {
           ...snap.stats,
-          score: snap.stats.score + 450,
-          bestScore: Math.max(snap.stats.bestScore, snap.stats.score + 450),
+          score: snap.stats.score + (alreadySolved ? 0 : 450),
+          bestScore: Math.max(snap.stats.bestScore, snap.stats.score + (alreadySolved ? 0 : 450)),
         },
       };
       setSaveData(nextSave);
       engine.applySave(nextSave, false);
-      engine.persistAutoSave();
+      if (rewardXp > 0) {
+        engine.awardExternalXp(rewardXp);
+      } else {
+        engine.persistAutoSave();
+      }
       setOverlay(null);
       engine.setPaused(false);
       showNotice(msg, 'success');
@@ -484,6 +520,59 @@ export default function App() {
     },
     [showNotice]
   );
+
+  const handleQuickHeal = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const snap = engine.getSaveSnapshot();
+    const stats = computeCharacterStats(
+      snap.activeCharacter,
+      snap.characterProgress[snap.activeCharacter],
+      snap.inventory
+    );
+    const chosen = selectBestQuickHealItem(
+      snap.inventory,
+      snap.playerHp,
+      stats.maxHp,
+      snap.playerEnergy,
+      stats.maxEnergy,
+      Boolean(hud?.curseActive)
+    );
+    if (!chosen) {
+      showNotice('Sem suprimentos de cura na mochila.', 'warning');
+      return;
+    }
+    if (
+      snap.playerHp >= stats.maxHp &&
+      snap.playerEnergy >= stats.maxEnergy &&
+      !hud?.curseActive
+    ) {
+      showNotice('Vida e Energia já estão no máximo.', 'info');
+      return;
+    }
+    const res = consumeInventoryItem(
+      snap.inventory,
+      chosen.id,
+      snap.playerHp,
+      stats.maxHp,
+      snap.playerEnergy,
+      stats.maxEnergy
+    );
+    if (!res.used) return;
+    const nextSave: SaveGameData = {
+      ...snap,
+      inventory: res.inventory,
+      playerHp: res.hp,
+      playerEnergy: res.energy,
+    };
+    setSaveData(nextSave);
+    engine.applySave(nextSave, false);
+    engine.healAndClearCurse(res.hp, res.energy, res.clearsCurse);
+    showNotice(`Usado: ${chosen.name}`, 'success');
+  }, [hud?.curseActive, showNotice]);
+
+  const quickHealRef = useRef<() => void>(() => {});
+  quickHealRef.current = handleQuickHeal;
 
   const handleEquipItem = useCallback(
     (itemId: string) => {
@@ -647,6 +736,7 @@ export default function App() {
           onDodge={() => engineRef.current?.triggerDodge()}
           onSpecial={() => engineRef.current?.triggerSpecial()}
           onInteract={() => engineRef.current?.triggerInteract()}
+          onQuickHeal={handleQuickHeal}
         />
       )}
 
@@ -678,6 +768,7 @@ export default function App() {
       {overlay?.type === 'puzzle' && (
         <PuzzleModal
           puzzleId={overlay.id}
+          collectedDocuments={(engineRef.current?.getSaveSnapshot() || saveData).collectedDocuments}
           onSolved={handlePuzzleSolved}
           onClose={handleCloseOverlay}
         />
@@ -701,6 +792,7 @@ export default function App() {
       {overlay?.type === 'worldmap' && (
         <WorldMapModal
           save={engineRef.current?.getSaveSnapshot() || saveData}
+          objectiveTargetMap={hud?.objectiveTargetMap}
           onFastTravel={handleFastTravel}
           onClose={handleCloseOverlay}
         />

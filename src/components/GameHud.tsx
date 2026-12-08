@@ -16,6 +16,7 @@ interface GameHudProps {
   onDodge: () => void;
   onSpecial: () => void;
   onInteract: () => void;
+  onQuickHeal: () => void;
 }
 
 export const GameHud: React.FC<GameHudProps> = ({
@@ -31,6 +32,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onDodge,
   onSpecial,
   onInteract,
+  onQuickHeal,
 }) => {
   const charDef = CHARACTERS[hud.characterId];
   const hpPct = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
@@ -197,9 +199,14 @@ export const GameHud: React.FC<GameHudProps> = ({
               <div className="font-display text-xs font-semibold text-[#f5efe8] tracking-wide">
                 {hud.mapName}
               </div>
-              <div className="text-[11px] text-[#d5c7cc] truncate max-w-[330px]">
+              <div className="text-[11px] text-[#d5c7cc] truncate max-w-[340px]">
                 Cap. {hud.chapter} · {hud.objectiveText}
               </div>
+              {hud.objectiveRouteHint && (
+                <div className="text-[10px] font-medium text-[#fcd34d] truncate max-w-[340px] mt-0.5">
+                  {hud.objectiveRouteHint}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -324,6 +331,25 @@ export const GameHud: React.FC<GameHudProps> = ({
                   fill="#f43f5e"
                 />
               ))}
+              {hud.minimap.objectiveTarget && (
+                <g>
+                  <circle
+                    cx={hud.minimap.objectiveTarget.tx}
+                    cy={hud.minimap.objectiveTarget.ty}
+                    r="2.3"
+                    fill="none"
+                    stroke="#fbbf24"
+                    strokeWidth="0.55"
+                    opacity="0.88"
+                  />
+                  <circle
+                    cx={hud.minimap.objectiveTarget.tx}
+                    cy={hud.minimap.objectiveTarget.ty}
+                    r="1.05"
+                    fill="#fbbf24"
+                  />
+                </g>
+              )}
               <circle
                 cx={hud.minimap.playerTx}
                 cy={hud.minimap.playerTy}
@@ -359,10 +385,15 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
         ) : (
           <div
-            className="rounded border border-[#2c2536] px-2.5 py-1 text-[11px] text-[#e2d9d0] truncate max-w-[92vw]"
-            style={{ backgroundColor: 'rgba(11, 9, 16, 0.82)' }}
+            className="rounded border border-[#2c2536] px-2.5 py-1 text-[11px] text-[#e2d9d0] max-w-[92vw] text-center"
+            style={{ backgroundColor: 'rgba(11, 9, 16, 0.84)' }}
           >
-            <span className="font-semibold">{hud.mapName}</span> · {hud.objectiveText}
+            <div className="truncate">
+              <span className="font-semibold">{hud.mapName}</span> · {hud.objectiveText}
+            </div>
+            {hud.objectiveRouteHint && (
+              <div className="text-[10px] text-[#fcd34d] truncate">{hud.objectiveRouteHint}</div>
+            )}
           </div>
         )}
       </div>
@@ -408,7 +439,39 @@ export const GameHud: React.FC<GameHudProps> = ({
             </button>
           )}
 
-          <div className="flex items-end gap-2.5">
+          <div className="flex items-end gap-2">
+            {/* Quick-Heal Button */}
+            {hud.quickHealItem && (
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={blurAndCall(onQuickHeal)}
+                aria-label={
+                  hud.curseActive
+                    ? `Curar maldição com ${hud.quickHealItem.name}`
+                    : `Cura rápida: ${hud.quickHealItem.name} (x${hud.quickHealItem.quantity})`
+                }
+                title={`${hud.quickHealItem.name} (x${hud.quickHealItem.quantity}) [H]`}
+                className={`relative flex h-[48px] w-[48px] flex-col items-center justify-center rounded-full border-2 shadow-lg shadow-black/80 active:scale-90 transition-transform ${
+                  hud.curseActive || hpPct < 45
+                    ? 'border-[#fbbf24] text-[#fef3c7]'
+                    : 'border-[#10b981] text-[#d1fae5]'
+                }`}
+                style={{
+                  backgroundColor:
+                    hud.curseActive || hpPct < 45
+                      ? 'rgba(54, 24, 10, 0.9)'
+                      : 'rgba(8, 30, 24, 0.88)',
+                }}
+              >
+                <span className="text-[10px] font-bold leading-none">CURA</span>
+                <span className="font-mono-num text-[9px] text-[#6ee7b7] mt-0.5">H</span>
+                <span className="absolute -top-1 -right-1 rounded-full bg-[#10b981] px-1.5 py-0.5 font-mono-num text-[9px] font-bold leading-none text-[#04120e]">
+                  {hud.quickHealItem.quantity}
+                </span>
+              </button>
+            )}
+
             {/* Dodge Roll Button */}
             <button
               type="button"

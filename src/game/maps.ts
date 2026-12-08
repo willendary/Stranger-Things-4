@@ -162,8 +162,8 @@ function createHawkinsMap(): GameMapDefinition {
       { x: 17 * TILE_SIZE, y: 21.5 * TILE_SIZE, radius: 180, color: '#93c5fd', intensity: 0.65 },
     ],
     enemySpawns: [
-      { id: 'hk_dog_1', kind: 'demodog', x: 5 * TILE_SIZE, y: 12.5 * TILE_SIZE },
-      { id: 'hk_bat_1', kind: 'demobat', x: 28 * TILE_SIZE, y: 12.5 * TILE_SIZE },
+      { id: 'hk_dog_1', kind: 'demodog', x: 7.5 * TILE_SIZE, y: 12.5 * TILE_SIZE },
+      { id: 'hk_bat_1', kind: 'demobat', x: 26 * TILE_SIZE, y: 12.5 * TILE_SIZE },
     ],
   };
 }
@@ -469,8 +469,8 @@ function createCemeteryMap(): GameMapDefinition {
         targetX: 17 * TILE_SIZE,
         targetY: 20.2 * TILE_SIZE,
         label: 'Fenda do Mundo Invertido',
-        requiredFlag: 'creel_clock_solved',
-        lockedMessage: 'A fenda pulsa selada! Resolva o Enigma do Relógio na Casa Creel primeiro.',
+        requiredFlag: 'alpha_demogorgon_defeated',
+        lockedMessage: 'A fenda pulsa selada! Desbloqueie o Laboratório e derrote o Demogorgon Alfa nos Túneis primeiro.',
       },
     ],
     interactables: [
@@ -510,7 +510,7 @@ function createCemeteryMap(): GameMapDefinition {
     enemySpawns: [
       { id: 'cm_bat_1', kind: 'demobat', x: 10 * TILE_SIZE, y: 11 * TILE_SIZE },
       { id: 'cm_thrall_1', kind: 'thrall', x: 24 * TILE_SIZE, y: 11 * TILE_SIZE },
-      { id: 'cm_gorgon_1', kind: 'demogorgon', x: 17 * TILE_SIZE, y: 18.5 * TILE_SIZE },
+      { id: 'cm_gorgon_1', kind: 'demogorgon', x: 22 * TILE_SIZE, y: 17.5 * TILE_SIZE },
     ],
   };
 }

@@ -10,15 +10,16 @@ import {
 } from './pixelArt';
 import {
   addItemToInventory,
-  applyXpGain,
+  applyPartyXpGain,
   calculateDamage,
   canAcquireAttackToken,
   computeCharacterStats,
   resolveCircleTileMovement,
   SAVE_STORAGE_KEY,
+  selectBestQuickHealItem,
   serializeSaveData,
 } from './rules';
-import { getActiveObjectiveText, ITEM_CATALOG, LORE_DOCUMENTS } from './story';
+import { computeObjectiveGuidance, ITEM_CATALOG, LORE_DOCUMENTS } from './story';
 import type {
   CharacterId,
   Direction,
@@ -56,7 +57,10 @@ export interface HudSnapshot {
   mapSubtitle: string;
   chapter: number;
   objectiveText: string;
+  objectiveRouteHint: string | null;
+  objectiveTargetMap: MapId;
   interactPrompt: string | null;
+  quickHealItem: { id: string; name: string; quantity: number } | null;
   activeBoss: { name: string; hp: number; maxHp: number; phase: number; shielded?: boolean } | null;
   curseActive: boolean;
   score: number;
@@ -68,6 +72,7 @@ export interface HudSnapshot {
     enemies: Array<{ tx: number; ty: number; isBoss: boolean }>;
     portals: Array<{ tx: number; ty: number }>;
     interactables: Array<{ tx: number; ty: number; kind: string }>;
+    objectiveTarget: { tx: number; ty: number } | null;
   };
 }
 
@@ -2008,24 +2013,29 @@ export class StrangerThingsEngine {
     }
   }
 
+  public awardExternalXp(amount: number): void {
+    if (amount <= 0) return;
+    this.grantPartyXp(amount);
+    this.persistAutoSave();
+    this.emitHud();
+  }
+
   private grantPartyXp(amount: number): void {
     const activeId = this.save.activeCharacter;
-    const res = applyXpGain(this.save.characterProgress[activeId], amount);
-    this.save.characterProgress = {
-      ...this.save.characterProgress,
-      [activeId]: res.next,
-    };
-    if (res.leveledUp) {
-      const stats = computeCharacterStats(activeId, res.next, this.save.inventory);
+    const res = applyPartyXpGain(this.save.characterProgress, activeId, amount, 0.5);
+    this.save.characterProgress = res.nextAll;
+    const activeProg = res.nextAll[activeId];
+    if (res.activeLeveledUp) {
+      const stats = computeCharacterStats(activeId, activeProg, this.save.inventory);
       this.player.maxHp = stats.maxHp;
       this.player.hp = stats.maxHp;
       this.player.maxEnergy = stats.maxEnergy;
       this.player.energy = stats.maxEnergy;
       synthAudio.playSfx('level_up');
       this.spawnParticles(this.player.x, this.player.y, 26, '#fbbf24', 170, true);
-      this.spawnFloatingText(this.player.x, this.player.y - 36, `NÍVEL ${res.next.level}!`, '#fde047', true);
+      this.spawnFloatingText(this.player.x, this.player.y - 36, `NÍVEL ${activeProg.level}!`, '#fde047', true);
       this.callbacks.onNotice(
-        `${CHARACTERS[activeId].name} subiu para o Nível ${res.next.level}! +${res.levelsGained} Ponto(s) de Habilidade.`,
+        `${CHARACTERS[activeId].name} subiu para o Nível ${activeProg.level}! +${res.activeLevelsGained} Ponto(s) de Habilidade.`,
         'success'
       );
       this.persistAutoSave();
@@ -2171,18 +2181,27 @@ export class StrangerThingsEngine {
     const charId = this.save.activeCharacter;
     const prog = this.save.characterProgress[charId];
     const stats = computeCharacterStats(charId, prog, this.save.inventory);
-    const activeObj = getActiveObjectiveText(
-      this.save.flags,
-      this.save.solvedPuzzles,
-      this.save.defeatedBosses,
-      this.save.collectedDocuments
-    );
+    const guidance = computeObjectiveGuidance({
+      currentMap: this.map.id,
+      flags: this.save.flags,
+      solvedPuzzles: this.save.solvedPuzzles,
+      defeatedBosses: this.save.defeatedBosses,
+      collectedDocuments: this.save.collectedDocuments,
+    });
     const near = this.findNearestInteractable(96);
     const boss = this.enemies.find((e) => e.isBoss && e.state !== 'ko') || null;
     const anchorsDone =
       (this.save.flags.anchor_1 ? 1 : 0) +
       (this.save.flags.anchor_2 ? 1 : 0) +
       (this.save.flags.anchor_3 ? 1 : 0);
+    const bestHeal = selectBestQuickHealItem(
+      this.save.inventory,
+      p.hp,
+      p.maxHp,
+      p.energy,
+      p.maxEnergy,
+      p.curseSlowTimer > 0
+    );
 
     this.callbacks.onHudUpdate({
       hp: Math.round(p.hp),
@@ -2200,9 +2219,14 @@ export class StrangerThingsEngine {
       mapId: this.map.id,
       mapName: this.map.name,
       mapSubtitle: this.map.subtitle,
-      chapter: activeObj.chapter,
-      objectiveText: activeObj.text,
+      chapter: guidance.chapter,
+      objectiveText: guidance.text,
+      objectiveRouteHint: guidance.routeHint,
+      objectiveTargetMap: guidance.targetMap,
       interactPrompt: near ? near.label : null,
+      quickHealItem: bestHeal
+        ? { id: bestHeal.id, name: bestHeal.name, quantity: bestHeal.quantity }
+        : null,
       activeBoss: boss
         ? {
             name: boss.name,
@@ -2235,6 +2259,12 @@ export class StrangerThingsEngine {
           ty: it.y / this.map.tileSize,
           kind: it.kind,
         })),
+        objectiveTarget: guidance.targetWorldPos
+          ? {
+              tx: guidance.targetWorldPos.x / this.map.tileSize,
+              ty: guidance.targetWorldPos.y / this.map.tileSize,
+            }
+          : null,
       },
     });
   }
@@ -2425,9 +2455,10 @@ export class StrangerThingsEngine {
     // 8. Dynamic Lighting & Volumetric Fog Pass
     this.renderDynamicLighting(ox, oy);
 
-    // 9. World-space Floating Combat Numbers (rendered crisp above lightmap!)
+    // 9. World-space Objective Waypoint Compass & Floating Combat Numbers (crisp above lightmap!)
     ctx.save();
     ctx.translate(-ox, -oy);
+    this.renderObjectiveCompass(ctx);
     for (const ft of this.floatingTexts) {
       const alpha = Math.max(0, 1 - ft.life / ft.maxLife);
       ctx.globalAlpha = alpha;
@@ -2493,6 +2524,45 @@ export class StrangerThingsEngine {
     ctx.strokeRect(Math.round(x - w / 2), Math.round(y - 11), Math.round(w), 17);
     ctx.fillStyle = color;
     ctx.fillText(label, Math.round(x), Math.round(y + 1));
+    ctx.restore();
+  }
+
+  private renderObjectiveCompass(ctx: CanvasRenderingContext2D): void {
+    const guidance = computeObjectiveGuidance({
+      currentMap: this.map.id,
+      flags: this.save.flags,
+      solvedPuzzles: this.save.solvedPuzzles,
+      defeatedBosses: this.save.defeatedBosses,
+      collectedDocuments: this.save.collectedDocuments,
+    });
+    if (!guidance.targetWorldPos) return;
+
+    const dx = guidance.targetWorldPos.x - this.player.x;
+    const dy = guidance.targetWorldPos.y - this.player.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 88) return;
+
+    const angle = Math.atan2(dy, dx);
+    const orbit = 38 + Math.sin(this.worldTime * 4.5) * 3;
+    const cx = this.player.x + Math.cos(angle) * orbit;
+    const cy = this.player.y - 4 + Math.sin(angle) * orbit;
+    const isBossOrRift = this.map.isUpsideDown || guidance.targetMap === 'upside_down';
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(angle);
+    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = isBossOrRift ? '#f43f5e' : '#fbbf24';
+    ctx.strokeStyle = '#090910';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(8, 0);
+    ctx.lineTo(-5, -5);
+    ctx.lineTo(-2, 0);
+    ctx.lineTo(-5, 5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
     ctx.restore();
   }
 

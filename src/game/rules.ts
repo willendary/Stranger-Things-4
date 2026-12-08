@@ -193,6 +193,81 @@ export function applyXpGain(progress: CharacterProgress, gainedXp: number): {
   };
 }
 
+/**
+ * Grants full XP to the active character and 50% reserve XP to all other party members
+ * so switching characters in later chapters never leaves teammates severely under-leveled.
+ */
+export function applyPartyXpGain(
+  allProgress: Record<CharacterId, CharacterProgress>,
+  activeCharacter: CharacterId,
+  gainedXp: number,
+  benchShare = 0.5
+): {
+  nextAll: Record<CharacterId, CharacterProgress>;
+  activeLeveledUp: boolean;
+  activeLevelsGained: number;
+} {
+  const nextAll = { ...allProgress };
+  const activeRes = applyXpGain(allProgress[activeCharacter], gainedXp);
+  nextAll[activeCharacter] = activeRes.next;
+
+  const benchXp = Math.max(0, Math.round(gainedXp * benchShare));
+  if (benchXp > 0) {
+    for (const cid of Object.keys(allProgress) as CharacterId[]) {
+      if (cid === activeCharacter) continue;
+      nextAll[cid] = applyXpGain(allProgress[cid], benchXp).next;
+    }
+  }
+
+  return {
+    nextAll,
+    activeLeveledUp: activeRes.leveledUp,
+    activeLevelsGained: activeRes.levelsGained,
+  };
+}
+
+/**
+ * Picks the most appropriate healing consumable for the Quick-Heal button / hotkey [H].
+ */
+export function selectBestQuickHealItem(
+  inventory: InventoryItem[],
+  hp: number,
+  maxHp: number,
+  energy: number,
+  maxEnergy: number,
+  curseActive: boolean
+): InventoryItem | null {
+  const consumables = inventory.filter((i) => i.category === 'consumable' && i.quantity > 0);
+  if (consumables.length === 0) return null;
+
+  if (curseActive) {
+    const tape = consumables.find((i) => i.id === 'walkman_tape');
+    if (tape) return tape;
+  }
+
+  const missingHp = maxHp - hp;
+  if (missingHp > 0) {
+    // Prefer medkit for deep wounds, eggo/tape for moderate wounds
+    const order =
+      missingHp >= 65
+        ? ['medkit', 'walkman_tape', 'eggo']
+        : ['eggo', 'walkman_tape', 'medkit'];
+    for (const id of order) {
+      const found = consumables.find((i) => i.id === id);
+      if (found) return found;
+    }
+  }
+
+  if (maxEnergy - energy >= 15) {
+    for (const id of ['new_coke', 'walkman_tape', 'eggo']) {
+      const found = consumables.find((i) => i.id === id);
+      if (found) return found;
+    }
+  }
+
+  return consumables.find((i) => (i.healHp || 0) > 0) || consumables[0] || null;
+}
+
 export function unlockSkillNode(
   characterId: CharacterId,
   progress: CharacterProgress,
