@@ -278,3 +278,60 @@ export function saveGraphicsQualityPreference(quality: GraphicsQuality): void {
     // Ignore storage quota or private-mode restrictions
   }
 }
+
+export interface LoopLifecycleState {
+  running: boolean;
+  documentHidden: boolean;
+  titleOnlyMode: boolean;
+  paused: boolean;
+  needsPausedRender: boolean;
+}
+
+/**
+ * Determines whether the canvas requestAnimationFrame loop should keep scheduling frames.
+ * Stops completely when hidden in background, paused (after one static redraw), or on the
+ * opaque Title Screen (eliminating idle 60 FPS CPU/battery drain).
+ */
+export function shouldKeepGameLoopAlive(state: LoopLifecycleState): boolean {
+  if (!state.running || state.documentHidden) return false;
+  if (state.titleOnlyMode || state.paused) {
+    return state.needsPausedRender;
+  }
+  return true;
+}
+
+export function isWithinCameraViewport(
+  x: number,
+  y: number,
+  camX: number,
+  camY: number,
+  viewW: number,
+  viewH: number,
+  margin = 96
+): boolean {
+  return (
+    x >= camX - margin &&
+    x <= camX + viewW + margin &&
+    y >= camY - margin &&
+    y <= camY + viewH + margin
+  );
+}
+
+export function computeEffectiveCanvasDimensions(
+  cssWidth: number,
+  cssHeight: number,
+  lightmapScaleDivisor: number
+): { viewW: number; viewH: number; lightW: number; lightH: number } {
+  const safeW = Number.isFinite(cssWidth) ? cssWidth : 320;
+  const safeH = Number.isFinite(cssHeight) ? cssHeight : 240;
+  const safeDiv = Number.isFinite(lightmapScaleDivisor) && lightmapScaleDivisor > 0 ? lightmapScaleDivisor : 4;
+  const viewW = Math.max(320, Math.floor(safeW));
+  const viewH = Math.max(240, Math.floor(safeH));
+  return {
+    viewW,
+    viewH,
+    lightW: Math.max(96, Math.floor(viewW / safeDiv)),
+    lightH: Math.max(72, Math.floor(viewH / safeDiv)),
+  };
+}
+

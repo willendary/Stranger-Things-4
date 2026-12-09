@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Política de Privacidade
+    url: https://github.com/willendary/Stranger-Things-4/blob/main/PRIVACY.md
+    about: Consulte como os dados locais são armazenados e apagados.
+  - name: Página Pública & Requisitos
+    url: https://willendary.github.io/Stranger-Things-4/sobre.html
+    about: Veja screenshots reais, requisitos e notas da versão.

@@ -993,12 +993,12 @@ export const WORLD_MAP_NODES: Array<{
   yPct: number;
   connections: MapId[];
 }> = [
-  { id: 'school', xPct: 45, yPct: 16, connections: ['hawkins'] },
-  { id: 'creel_house', xPct: 18, yPct: 46, connections: ['hawkins'] },
-  { id: 'hawkins', xPct: 45, yPct: 46, connections: ['school', 'creel_house', 'forest', 'cemetery'] },
-  { id: 'forest', xPct: 68, yPct: 46, connections: ['hawkins', 'lab', 'cemetery'] },
-  { id: 'lab', xPct: 86, yPct: 46, connections: ['forest', 'underground'] },
-  { id: 'cemetery', xPct: 45, yPct: 78, connections: ['hawkins', 'forest', 'upside_down'] },
-  { id: 'underground', xPct: 86, yPct: 78, connections: ['lab', 'upside_down'] },
-  { id: 'upside_down', xPct: 66, yPct: 86, connections: ['cemetery', 'underground'] },
+  { id: 'school', xPct: 46, yPct: 12, connections: ['hawkins'] },
+  { id: 'creel_house', xPct: 16, yPct: 38, connections: ['hawkins'] },
+  { id: 'hawkins', xPct: 46, yPct: 38, connections: ['school', 'creel_house', 'forest', 'cemetery'] },
+  { id: 'forest', xPct: 77, yPct: 32, connections: ['hawkins', 'lab', 'cemetery'] },
+  { id: 'lab', xPct: 80, yPct: 54, connections: ['forest', 'underground'] },
+  { id: 'cemetery', xPct: 28, yPct: 68, connections: ['hawkins', 'forest', 'upside_down'] },
+  { id: 'underground', xPct: 78, yPct: 76, connections: ['lab', 'upside_down'] },
+  { id: 'upside_down', xPct: 48, yPct: 90, connections: ['cemetery', 'underground'] },
 ];

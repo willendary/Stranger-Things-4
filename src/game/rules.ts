@@ -1,6 +1,7 @@
 import { CHARACTERS, createInitialCharacterProgress } from './characters';
 import { GAME_MAPS } from './maps';
-import { createInitialInventory, ITEM_CATALOG } from './story';
+import { PREFERENCES_STORAGE_KEY } from './preferences';
+import { computeCampaignChapter, createInitialInventory, ITEM_CATALOG } from './story';
 import type {
   CharacterId,
   CharacterProgress,
@@ -12,10 +13,27 @@ import type {
   SaveGameData,
   TileType,
 } from './types';
+import { GRAPHICS_QUALITY_STORAGE_KEY } from './visualBible';
 
 export const SAVE_STORAGE_KEY = 'stranger_things_upside_down_save_v1';
+export const SAVE_PREVIOUS_BACKUP_KEY = 'stranger_things_upside_down_save_prev_v1';
 export const SAVE_BACKUP_STORAGE_KEY = 'stranger_things_upside_down_save_corrupted_backup_v1';
 export const SAVE_VERSION = 1;
+export const MAX_SAVE_JSON_BYTES = 131072;
+
+export const ALL_LOCAL_STORAGE_KEYS = [
+  SAVE_STORAGE_KEY,
+  SAVE_PREVIOUS_BACKUP_KEY,
+  SAVE_BACKUP_STORAGE_KEY,
+  PREFERENCES_STORAGE_KEY,
+  GRAPHICS_QUALITY_STORAGE_KEY,
+] as const;
+
+const DANGEROUS_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const MAX_FLAG_ENTRIES = 200;
+const MAX_INVENTORY_ITEMS = 120;
+const MAX_ARRAY_STRINGS = 200;
+const MAX_STRING_FIELD_LENGTH = 120;
 
 export const SOLID_TILES = new Set<TileType>([1, 3, 6, 8]);
 
@@ -90,6 +108,53 @@ export function computeCharacterStats(
   };
 }
 
+/**
+ * Switches the active party leader while preserving current HP and Energy ratios
+ * so swapping characters mid-fight cannot be exploited for free full heals.
+ */
+export function switchActiveCharacterPreservingVitality(
+  save: SaveGameData,
+  targetCharId: CharacterId
+): SaveGameData {
+  if (!CHARACTERS[targetCharId] || save.activeCharacter === targetCharId) {
+    return save;
+  }
+
+  const prevStats = computeCharacterStats(
+    save.activeCharacter,
+    save.characterProgress[save.activeCharacter],
+    save.inventory
+  );
+  const nextStats = computeCharacterStats(
+    targetCharId,
+    save.characterProgress[targetCharId],
+    save.inventory
+  );
+
+  const hpRatio =
+    prevStats.maxHp > 0 ? Math.max(0, Math.min(1, save.playerHp / prevStats.maxHp)) : 1;
+  const energyRatio =
+    prevStats.maxEnergy > 0
+      ? Math.max(0, Math.min(1, save.playerEnergy / prevStats.maxEnergy))
+      : 1;
+
+  const nextHp =
+    save.playerHp > 0
+      ? Math.max(1, Math.min(nextStats.maxHp, Math.round(hpRatio * nextStats.maxHp)))
+      : 0;
+  const nextEnergy = Math.max(
+    0,
+    Math.min(nextStats.maxEnergy, Math.round(energyRatio * nextStats.maxEnergy))
+  );
+
+  return {
+    ...save,
+    activeCharacter: targetCharId,
+    playerHp: nextHp,
+    playerEnergy: nextEnergy,
+  };
+}
+
 export function normalizeDirection(dx: number, dy: number): { x: number; y: number } {
   const len = Math.hypot(dx, dy);
   if (len < 1e-6) return { x: 0, y: 0 };
@@ -150,15 +215,121 @@ export function calculateDamage(params: {
   critChance: number;
   roll?: number;
   multiplier?: number;
+  defenseFactor?: number;
 }): { damage: number; isCrit: boolean } {
   const roll = params.roll ?? Math.random();
   const isCrit = roll < params.critChance;
   const mult = (params.multiplier ?? 1) * (isCrit ? 1.65 : 1);
-  const raw = params.baseAttack * mult - params.targetDefense * 0.45;
+  const defFactor = params.defenseFactor ?? 0.45;
+  const raw = params.baseAttack * mult - params.targetDefense * defFactor;
   return {
     damage: Math.max(4, Math.round(raw)),
     isCrit,
   };
+}
+
+/**
+ * Resolves soft auto-aim toward the closest living enemy within maxRange
+ * so keyboard and mobile touch attacks stay responsive even while moving or kiting.
+ */
+export function resolveAutoAimAngle(
+  playerX: number,
+  playerY: number,
+  fallbackAngle: number,
+  enemies: ReadonlyArray<Pick<EnemyRuntime, 'x' | 'y' | 'state'>>,
+  maxRange: number
+): number {
+  let bestDist = maxRange;
+  let bestAngle = fallbackAngle;
+  for (const e of enemies) {
+    if (e.state === 'ko') continue;
+    const d = Math.hypot(e.x - playerX, e.y - playerY);
+    if (d < bestDist) {
+      bestDist = d;
+      bestAngle = Math.atan2(e.y - playerY, e.x - playerX);
+    }
+  }
+  return bestAngle;
+}
+
+/**
+ * Computes projectile lifetime from the character's attackRange and projectile speed
+ * so long-range characters (e.g. Lucas) genuinely outrange close/mid skirmishers.
+ */
+export function computeProjectileMaxLife(attackRange: number, projectileSpeed: number): number {
+  const safeSpeed = Math.max(120, projectileSpeed);
+  return Math.max(0.38, Number(((attackRange + 55) / safeSpeed).toFixed(3)));
+}
+
+/**
+ * Generates 3 well-spaced crimson lightning targets for Vecna Phase 3:
+ * one centered on the player and two flank strikes on opposite arcs clamped inside the arena,
+ * preventing unfair stacked double-hits on the exact same tile.
+ */
+export function computeVecnaLightningTargets(
+  playerX: number,
+  playerY: number,
+  map: Pick<GameMapDefinition, 'width' | 'height' | 'tileSize'>,
+  seedAngle: number
+): Array<{ x: number; y: number }> {
+  const margin = map.tileSize * 1.5;
+  const maxX = Math.max(margin, map.width * map.tileSize - margin);
+  const maxY = Math.max(margin, map.height * map.tileSize - margin);
+  const clampPoint = (x: number, y: number) => ({
+    x: Math.max(margin, Math.min(maxX, x)),
+    y: Math.max(margin, Math.min(maxY, y)),
+  });
+
+  const flankRadius = 128;
+  const flankAngles = [seedAngle, seedAngle + Math.PI * 0.85];
+  return [
+    clampPoint(playerX, playerY),
+    clampPoint(
+      playerX + Math.cos(flankAngles[0]) * flankRadius,
+      playerY + Math.sin(flankAngles[0]) * flankRadius
+    ),
+    clampPoint(
+      playerX + Math.cos(flankAngles[1]) * flankRadius,
+      playerY + Math.sin(flankAngles[1]) * flankRadius
+    ),
+  ];
+}
+
+/**
+ * Pure expected sustained primary DPS calculator across all character archetypes
+ * (including Nancy's 4-pellet shotgun spread) for deterministic balance auditing.
+ */
+export function computeEffectiveDps(
+  characterId: CharacterId,
+  progress: CharacterProgress,
+  inventory: InventoryItem[],
+  targetDefense = 3,
+  shotgunPelletsHit = 3.2
+): number {
+  const def = CHARACTERS[characterId];
+  const stats = computeCharacterStats(characterId, progress, inventory);
+  const isShotgun = def.attackStyle === 'shotgun';
+  const perHitAttack = isShotgun ? Math.round(stats.attack * 0.48) : stats.attack;
+  const defenseFactor = isShotgun ? 0.25 : 0.45;
+
+  const normalHit = calculateDamage({
+    baseAttack: perHitAttack,
+    targetDefense,
+    critChance: stats.critChance,
+    roll: 0.99,
+    defenseFactor,
+  }).damage;
+  const critHit = calculateDamage({
+    baseAttack: perHitAttack,
+    targetDefense,
+    critChance: stats.critChance,
+    roll: 0,
+    defenseFactor,
+  }).damage;
+
+  const expectedHit = normalHit * (1 - stats.critChance) + critHit * stats.critChance;
+  const hitsPerAction = isShotgun ? shotgunPelletsHit : 1;
+  return Number(((expectedHit * hitsPerAction) / Math.max(0.1, stats.attackCooldown)).toFixed(1));
 }
 
 export function applyXpGain(progress: CharacterProgress, gainedXp: number): {
@@ -311,6 +482,21 @@ export function addItemToInventory(
   return [...inventory, { ...catalogEntry, quantity: qty }];
 }
 
+export function canConsumeItemEffectively(
+  item: InventoryItem,
+  hp: number,
+  maxHp: number,
+  energy: number,
+  maxEnergy: number,
+  curseActive: boolean
+): boolean {
+  if (item.category !== 'consumable' || item.quantity <= 0) return false;
+  const healsHp = (item.healHp || 0) > 0 && hp < maxHp;
+  const healsEnergy = (item.healEnergy || 0) > 0 && energy < maxEnergy;
+  const clearsCurse = item.id === 'walkman_tape' && curseActive;
+  return healsHp || healsEnergy || clearsCurse;
+}
+
 export function consumeInventoryItem(
   inventory: InventoryItem[],
   itemId: string,
@@ -407,9 +593,12 @@ export function serializeSaveData(data: SaveGameData): string {
 }
 
 export function parseSaveData(raw: string): SaveGameData | null {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > MAX_SAVE_JSON_BYTES) {
+    return null;
+  }
   try {
     const parsed = JSON.parse(raw) as Partial<SaveGameData>;
-    if (!parsed || typeof parsed !== 'object') return null;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
     if (!parsed.activeCharacter || !CHARACTERS[parsed.activeCharacter]) return null;
     if (!parsed.currentMap || !(parsed.currentMap in GAME_MAPS)) return null;
     if (
@@ -443,6 +632,15 @@ export function parseSaveData(raw: string): SaveGameData | null {
         const incoming = parsed.characterProgress[cid];
         if (incoming && typeof incoming === 'object') {
           const fallback = base.characterProgress[cid];
+          const validSkills: Record<string, number> = {};
+          if (incoming.unlockedSkills && typeof incoming.unlockedSkills === 'object') {
+            for (const skill of CHARACTERS[cid].skills) {
+              const rawRank = incoming.unlockedSkills[skill.id];
+              if (typeof rawRank === 'number' && Number.isFinite(rawRank) && rawRank > 0) {
+                validSkills[skill.id] = Math.min(skill.maxRank, Math.round(rawRank));
+              }
+            }
+          }
           safeCharProgress[cid] = {
             ...fallback,
             level:
@@ -461,10 +659,7 @@ export function parseSaveData(raw: string): SaveGameData | null {
               typeof incoming.skillPoints === 'number' && Number.isFinite(incoming.skillPoints)
                 ? Math.max(0, Math.round(incoming.skillPoints))
                 : fallback.skillPoints,
-            unlockedSkills:
-              incoming.unlockedSkills && typeof incoming.unlockedSkills === 'object'
-                ? { ...incoming.unlockedSkills }
-                : {},
+            unlockedSkills: validSkills,
             equippedWeapon:
               typeof incoming.equippedWeapon === 'string' && incoming.equippedWeapon.trim()
                 ? incoming.equippedWeapon
@@ -478,19 +673,171 @@ export function parseSaveData(raw: string): SaveGameData | null {
       }
     }
 
-    const safeInventory: InventoryItem[] = Array.isArray(parsed.inventory)
-      ? parsed.inventory.filter(
-          (item): item is InventoryItem =>
-            Boolean(item) &&
-            typeof item === 'object' &&
-            typeof item.id === 'string' &&
-            typeof item.name === 'string' &&
-            typeof item.category === 'string' &&
-            typeof item.quantity === 'number' &&
-            Number.isFinite(item.quantity) &&
-            item.quantity > 0
-        )
-      : base.inventory;
+    // Rehydrate known catalog metadata (heal values, equipment slots/bonuses) and merge duplicate stacks
+    const validCategories = new Set<InventoryItem['category']>(['consumable', 'equipment', 'key']);
+    const validIcons = new Set<InventoryItem['icon']>([
+      'ammo',
+      'amulet',
+      'bat',
+      'cassette',
+      'flashlight',
+      'key',
+      'medkit',
+      'radio',
+      'soda',
+      'waffle',
+    ]);
+    let safeInventory: InventoryItem[] = base.inventory;
+    if (Array.isArray(parsed.inventory)) {
+      const mergedById = new Map<string, InventoryItem>();
+      for (const rawItem of parsed.inventory.slice(0, MAX_INVENTORY_ITEMS)) {
+        if (
+          !rawItem ||
+          typeof rawItem !== 'object' ||
+          Array.isArray(rawItem) ||
+          typeof rawItem.id !== 'string' ||
+          !rawItem.id.trim() ||
+          rawItem.id.length > MAX_STRING_FIELD_LENGTH ||
+          DANGEROUS_OBJECT_KEYS.has(rawItem.id) ||
+          typeof rawItem.name !== 'string' ||
+          !rawItem.name.trim() ||
+          typeof rawItem.category !== 'string' ||
+          !validCategories.has(rawItem.category as InventoryItem['category']) ||
+          typeof rawItem.quantity !== 'number' ||
+          !Number.isFinite(rawItem.quantity) ||
+          rawItem.quantity <= 0
+        ) {
+          continue;
+        }
+        const qty = Math.min(999, Math.max(1, Math.round(rawItem.quantity)));
+        const catalogEntry = Object.prototype.hasOwnProperty.call(ITEM_CATALOG, rawItem.id)
+          ? ITEM_CATALOG[rawItem.id]
+          : undefined;
+        const safeIcon: InventoryItem['icon'] =
+          typeof rawItem.icon === 'string' && validIcons.has(rawItem.icon as InventoryItem['icon'])
+            ? (rawItem.icon as InventoryItem['icon'])
+            : 'key';
+        const hydrated: InventoryItem = catalogEntry
+          ? { ...catalogEntry, quantity: qty }
+          : {
+              id: rawItem.id.slice(0, MAX_STRING_FIELD_LENGTH),
+              name: rawItem.name.trim().slice(0, MAX_STRING_FIELD_LENGTH),
+              category: rawItem.category as InventoryItem['category'],
+              icon: safeIcon,
+              description:
+                typeof rawItem.description === 'string'
+                  ? rawItem.description.slice(0, 240)
+                  : '',
+              quantity: qty,
+              ...(typeof rawItem.healHp === 'number' && Number.isFinite(rawItem.healHp)
+                ? { healHp: Math.max(0, Math.min(999, Math.round(rawItem.healHp))) }
+                : {}),
+              ...(typeof rawItem.healEnergy === 'number' && Number.isFinite(rawItem.healEnergy)
+                ? { healEnergy: Math.max(0, Math.min(999, Math.round(rawItem.healEnergy))) }
+                : {}),
+              ...(rawItem.slot === 'weapon' || rawItem.slot === 'accessory'
+                ? { slot: rawItem.slot }
+                : {}),
+              ...(typeof rawItem.attackBonus === 'number' && Number.isFinite(rawItem.attackBonus)
+                ? { attackBonus: Math.max(0, Math.min(100, Math.round(rawItem.attackBonus))) }
+                : {}),
+              ...(typeof rawItem.defenseBonus === 'number' && Number.isFinite(rawItem.defenseBonus)
+                ? { defenseBonus: Math.max(0, Math.min(100, Math.round(rawItem.defenseBonus))) }
+                : {}),
+              ...(typeof rawItem.speedBonus === 'number' && Number.isFinite(rawItem.speedBonus)
+                ? { speedBonus: Math.max(0, Math.min(100, Math.round(rawItem.speedBonus))) }
+                : {}),
+            };
+        const existing = mergedById.get(hydrated.id);
+        if (existing) {
+          existing.quantity = Math.min(999, existing.quantity + qty);
+        } else {
+          mergedById.set(hydrated.id, hydrated);
+        }
+      }
+      safeInventory = Array.from(mergedById.values());
+    }
+
+    const sanitizeStrArr = (val: unknown): string[] => {
+      if (!Array.isArray(val)) return [];
+      const seen = new Set<string>();
+      const out: string[] = [];
+      for (const entry of val) {
+        if (out.length >= MAX_ARRAY_STRINGS) break;
+        if (
+          typeof entry === 'string' &&
+          entry.length > 0 &&
+          entry.length <= MAX_STRING_FIELD_LENGTH &&
+          !DANGEROUS_OBJECT_KEYS.has(entry) &&
+          !seen.has(entry)
+        ) {
+          seen.add(entry);
+          out.push(entry);
+        }
+      }
+      return out;
+    };
+
+    const uniqueDiscovered = Array.from(new Set(validDiscovered));
+    const safeFlags: Record<string, boolean> = { ...base.flags };
+    if (parsed.flags && typeof parsed.flags === 'object' && !Array.isArray(parsed.flags)) {
+      let flagCount = 0;
+      for (const [key, val] of Object.entries(parsed.flags)) {
+        if (flagCount >= MAX_FLAG_ENTRIES) break;
+        if (
+          !key ||
+          key.length > 80 ||
+          DANGEROUS_OBJECT_KEYS.has(key) ||
+          typeof val !== 'boolean'
+        ) {
+          continue;
+        }
+        safeFlags[key] = val;
+        flagCount++;
+      }
+    }
+    const safeCollectedDocs = sanitizeStrArr(parsed.collectedDocuments);
+
+    // Bidirectionally reconcile puzzle & boss milestones with campaign flags to prevent legacy softlocks
+    const validPuzzleIds: PuzzleId[] = ['school_lock', 'creel_clock', 'lab_terminal'];
+    const solvedSet = new Set<PuzzleId>(
+      sanitizeStrArr(parsed.solvedPuzzles).filter((p): p is PuzzleId =>
+        validPuzzleIds.includes(p as PuzzleId)
+      )
+    );
+    const puzzleFlagMap: Array<[PuzzleId, string]> = [
+      ['school_lock', 'school_lock_solved'],
+      ['creel_clock', 'creel_clock_solved'],
+      ['lab_terminal', 'lab_terminal_solved'],
+    ];
+    for (const [puzzleId, flagKey] of puzzleFlagMap) {
+      if (solvedSet.has(puzzleId) || safeFlags[flagKey]) {
+        solvedSet.add(puzzleId);
+        safeFlags[flagKey] = true;
+      }
+    }
+    const safeSolvedPuzzles = Array.from(solvedSet);
+
+    const bossSet = new Set<string>(sanitizeStrArr(parsed.defeatedBosses));
+    const bossFlagMap: Array<[string, string]> = [
+      ['alpha_demogorgon', 'alpha_demogorgon_defeated'],
+      ['vecna', 'vecna_defeated'],
+    ];
+    for (const [bossId, flagKey] of bossFlagMap) {
+      if (bossSet.has(bossId) || safeFlags[flagKey]) {
+        bossSet.add(bossId);
+        safeFlags[flagKey] = true;
+      }
+    }
+    const safeDefeatedBosses = Array.from(bossSet);
+
+    // Ensure lab_keycard is present if legacy save already solved lab_terminal
+    if (
+      safeSolvedPuzzles.includes('lab_terminal') &&
+      !safeInventory.some((it) => it.id === 'lab_keycard')
+    ) {
+      safeInventory = addItemToInventory(safeInventory, 'lab_keycard', 1);
+    }
 
     const stats = computeCharacterStats(
       parsed.activeCharacter,
@@ -511,8 +858,13 @@ export function parseSaveData(raw: string): SaveGameData | null {
         ? Math.max(1, Math.min(7, Math.round(parsed.chapter)))
         : base.chapter;
 
-    const sanitizeStrArr = (val: unknown): string[] =>
-      Array.isArray(val) ? val.filter((s): s is string => typeof s === 'string') : [];
+    const syncedChapter = computeCampaignChapter(
+      safeFlags,
+      safeSolvedPuzzles,
+      safeDefeatedBosses,
+      safeCollectedDocs,
+      safeChapter
+    );
 
     const incomingStats = parsed.stats && typeof parsed.stats === 'object' ? parsed.stats : undefined;
 
@@ -526,16 +878,13 @@ export function parseSaveData(raw: string): SaveGameData | null {
       playerY: safeY,
       playerHp: safeHp,
       playerEnergy: safeEnergy,
-      chapter: safeChapter,
-      flags:
-        parsed.flags && typeof parsed.flags === 'object'
-          ? { ...base.flags, ...parsed.flags }
-          : base.flags,
-      discoveredMaps: validDiscovered,
-      collectedDocuments: sanitizeStrArr(parsed.collectedDocuments),
+      chapter: syncedChapter,
+      flags: safeFlags,
+      discoveredMaps: uniqueDiscovered,
+      collectedDocuments: safeCollectedDocs,
       openedChests: sanitizeStrArr(parsed.openedChests),
-      solvedPuzzles: sanitizeStrArr(parsed.solvedPuzzles) as PuzzleId[],
-      defeatedBosses: sanitizeStrArr(parsed.defeatedBosses),
+      solvedPuzzles: safeSolvedPuzzles,
+      defeatedBosses: safeDefeatedBosses,
       characterProgress: safeCharProgress,
       inventory: safeInventory,
       stats: {
@@ -565,4 +914,199 @@ export function parseSaveData(raw: string): SaveGameData | null {
     }
     return null;
   }
+}
+
+export type MinimalStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
+function getSafeSaveStorage(): MinimalStorage | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    return window.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export interface StoredSaveLoadResult {
+  save: SaveGameData | null;
+  recoveredFromCorruption: boolean;
+  restoredFromBackup: boolean;
+  storageUnavailable: boolean;
+}
+
+export function readStoredSaveWithRecovery(
+  storage?: MinimalStorage | null
+): StoredSaveLoadResult {
+  const store = storage !== undefined ? storage : getSafeSaveStorage();
+  if (!store) {
+    return {
+      save: null,
+      recoveredFromCorruption: false,
+      restoredFromBackup: false,
+      storageUnavailable: true,
+    };
+  }
+
+  try {
+    const raw = store.getItem(SAVE_STORAGE_KEY);
+    if (!raw) {
+      // If primary slot is empty, check whether a previous good backup exists
+      const backupRaw = store.getItem(SAVE_PREVIOUS_BACKUP_KEY);
+      if (backupRaw) {
+        const backupParsed = parseSaveData(backupRaw);
+        if (backupParsed) {
+          return {
+            save: backupParsed,
+            recoveredFromCorruption: false,
+            restoredFromBackup: true,
+            storageUnavailable: false,
+          };
+        }
+      }
+      return {
+        save: null,
+        recoveredFromCorruption: false,
+        restoredFromBackup: false,
+        storageUnavailable: false,
+      };
+    }
+
+    const parsed = parseSaveData(raw);
+    if (parsed) {
+      return {
+        save: parsed,
+        recoveredFromCorruption: false,
+        restoredFromBackup: false,
+        storageUnavailable: false,
+      };
+    }
+
+    // Quarantine broken primary payload before attempting automatic backup recovery
+    try {
+      store.setItem(SAVE_BACKUP_STORAGE_KEY, raw);
+    } catch {
+      // Ignore quota errors on quarantine slot
+    }
+
+    let backupSave: SaveGameData | null = null;
+    try {
+      const prevRaw = store.getItem(SAVE_PREVIOUS_BACKUP_KEY);
+      if (prevRaw) {
+        backupSave = parseSaveData(prevRaw);
+      }
+    } catch {
+      backupSave = null;
+    }
+
+    if (backupSave) {
+      try {
+        store.setItem(SAVE_STORAGE_KEY, serializeSaveData(backupSave));
+      } catch {
+        // Return recovered save in memory even if rewriting primary slot fails
+      }
+      return {
+        save: backupSave,
+        recoveredFromCorruption: true,
+        restoredFromBackup: true,
+        storageUnavailable: false,
+      };
+    }
+
+    try {
+      store.removeItem(SAVE_STORAGE_KEY);
+    } catch {
+      // Ignore remove failure
+    }
+
+    return {
+      save: null,
+      recoveredFromCorruption: true,
+      restoredFromBackup: false,
+      storageUnavailable: false,
+    };
+  } catch {
+    return {
+      save: null,
+      recoveredFromCorruption: false,
+      restoredFromBackup: false,
+      storageUnavailable: true,
+    };
+  }
+}
+
+export interface SaveWriteResult {
+  ok: boolean;
+  reason?: 'unavailable' | 'quota' | 'unknown';
+}
+
+export function writeStoredSaveSafely(
+  data: SaveGameData,
+  storage?: MinimalStorage | null
+): SaveWriteResult {
+  const store = storage !== undefined ? storage : getSafeSaveStorage();
+  if (!store) {
+    return { ok: false, reason: 'unavailable' };
+  }
+
+  const serialized = serializeSaveData(data);
+
+  // Best-effort rolling backup of the last valid save before replacing primary slot
+  try {
+    const existingRaw = store.getItem(SAVE_STORAGE_KEY);
+    if (existingRaw && existingRaw !== serialized && parseSaveData(existingRaw)) {
+      try {
+        store.setItem(SAVE_PREVIOUS_BACKUP_KEY, existingRaw);
+      } catch {
+        // Ignore quota failure on secondary backup slot so primary save can still proceed
+      }
+    }
+  } catch {
+    // Proceed to primary save attempt
+  }
+
+  try {
+    store.setItem(SAVE_STORAGE_KEY, serialized);
+    return { ok: true };
+  } catch (err) {
+    // If quota was exceeded, try freeing the optional backup slot once and retry primary write
+    const isQuota =
+      err instanceof Error &&
+      (err.name === 'QuotaExceededError' ||
+        err.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+        /quota/i.test(err.message));
+    if (isQuota) {
+      try {
+        store.removeItem(SAVE_PREVIOUS_BACKUP_KEY);
+        store.setItem(SAVE_STORAGE_KEY, serialized);
+        return { ok: true };
+      } catch {
+        return { ok: false, reason: 'quota' };
+      }
+    }
+    return { ok: false, reason: 'unknown' };
+  }
+}
+
+/**
+ * Deletes every local persistence key used by the application (primary save,
+ * rolling backup, corrupted-save quarantine, audio/accessibility preferences,
+ * and graphics quality) so players can fully erase local data on demand.
+ */
+export function clearAllLocalGameData(
+  storage?: Pick<Storage, 'removeItem'> | null
+): { ok: boolean; clearedKeys: string[] } {
+  const store = storage !== undefined ? storage : getSafeSaveStorage();
+  if (!store) {
+    return { ok: false, clearedKeys: [] };
+  }
+  const clearedKeys: string[] = [];
+  for (const key of ALL_LOCAL_STORAGE_KEYS) {
+    try {
+      store.removeItem(key);
+      clearedKeys.push(key);
+    } catch {
+      // Continue clearing remaining keys even if one fails
+    }
+  }
+  return { ok: clearedKeys.length === ALL_LOCAL_STORAGE_KEYS.length, clearedKeys };
 }

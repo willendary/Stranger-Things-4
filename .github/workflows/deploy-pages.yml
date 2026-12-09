@@ -23,6 +23,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v4
@@ -58,6 +60,15 @@ jobs:
           export VITE_APP_VERSION="${BASE_MM}.${GITHUB_RUN_NUMBER}"
           npm run build
           touch dist/.nojekyll
+          test -f dist/index.html
+          test -f dist/sobre.html
+          test -f dist/404.html
+          test -f dist/favicon.svg
+          test -f dist/.nojekyll
+          test -f dist/screenshots/title-screen.png
+          test -f dist/screenshots/hawkins-gameplay.png
+          test -f dist/screenshots/pause-accessibility.png
+          test ! -d dist/assets/aistudio
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

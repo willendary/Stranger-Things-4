@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { synthAudio } from '../game/audio';
 import { CHARACTER_ORDER, CHARACTERS } from '../game/characters';
 import { getPortraitDataUrl } from '../game/pixelArt';
@@ -8,8 +8,13 @@ interface TitleScreenProps {
   selectedChar: CharacterId;
   onSelectChar: (id: CharacterId) => void;
   hasSavedGame: boolean;
+  appVersion: string;
+  modalOpen?: boolean;
   onStartNew: () => void;
   onContinue: () => void;
+  onOpenOptions: () => void;
+  onOpenCredits: () => void;
+  onOpenPrivacy: () => void;
 }
 
 const TITLE_BG_SRC = `${import.meta.env.BASE_URL}src/assets/images/title_bg_1796693474878.jpg`;
@@ -18,11 +23,26 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   selectedChar,
   onSelectChar,
   hasSavedGame,
+  appVersion,
+  modalOpen = false,
   onStartNew,
   onContinue,
+  onOpenOptions,
+  onOpenCredits,
+  onOpenPrivacy,
 }) => {
+  const [confirmingNewGame, setConfirmingNewGame] = useState(false);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (modalOpen) return;
+      if (confirmingNewGame) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          setConfirmingNewGame(false);
+        }
+        return;
+      }
       if (e.code === 'Enter' || e.code === 'Space') {
         e.preventDefault();
         if (hasSavedGame) {
@@ -34,7 +54,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [hasSavedGame, onContinue, onStartNew]);
+  }, [confirmingNewGame, modalOpen, hasSavedGame, onContinue, onStartNew]);
 
   const activeDef = CHARACTERS[selectedChar];
 
@@ -194,7 +214,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               </button>
               <button
                 type="button"
-                onClick={onStartNew}
+                onClick={() => {
+                  synthAudio.unlock();
+                  synthAudio.playSfx('menu_select');
+                  setConfirmingNewGame(true);
+                }}
                 className="min-h-[46px] sm:min-h-[48px] px-5 sm:px-6 py-2.5 sm:py-3 rounded-md bg-[#16131f] hover:bg-[#221c2f] border border-[#473545] text-[#f2ece4] font-semibold text-sm tracking-wide transition-colors active:scale-[0.98] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#ef4444]"
               >
                 Novo Jogo
@@ -211,7 +235,92 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </button>
           )}
         </div>
+        {/* Secondary Utility Row: Options, Credits & Version */}
+        <div className="mt-3 sm:mt-4 flex flex-wrap items-center gap-2 text-xs text-[#cfc2cb]">
+          <button
+            type="button"
+            onClick={() => {
+              synthAudio.unlock();
+              synthAudio.playSfx('menu_select');
+              onOpenOptions();
+            }}
+            className="min-h-[40px] px-3.5 py-1.5 rounded-md border border-[#3a2c40] bg-[#120e1a]/85 hover:border-[#6e404e] hover:text-white font-medium transition-colors focus-visible:outline-2 focus-visible:outline-[#ef4444]"
+          >
+            Opções
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              synthAudio.unlock();
+              synthAudio.playSfx('menu_select');
+              onOpenCredits();
+            }}
+            className="min-h-[40px] px-3.5 py-1.5 rounded-md border border-[#3a2c40] bg-[#120e1a]/85 hover:border-[#6e404e] hover:text-white font-medium transition-colors focus-visible:outline-2 focus-visible:outline-[#ef4444]"
+          >
+            Créditos
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              synthAudio.unlock();
+              synthAudio.playSfx('menu_select');
+              onOpenPrivacy();
+            }}
+            className="min-h-[40px] px-3.5 py-1.5 rounded-md border border-[#3a2c40] bg-[#120e1a]/85 hover:border-[#6e404e] hover:text-white font-medium transition-colors focus-visible:outline-2 focus-visible:outline-[#ef4444]"
+          >
+            Privacidade
+          </button>
+          <span
+            data-testid="title-version"
+            className="ml-1 font-mono-num text-[11px] text-[#b8abb4] hud-text-stroke"
+          >
+            v{appVersion}
+          </span>
+        </div>
       </div>
+
+      {/* Overwrite Confirmation Dialog when starting New Game over an existing save */}
+      {confirmingNewGame && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center safe-pad-screen"
+          style={{ backgroundColor: 'rgba(5, 4, 9, 0.84)' }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirmar Novo Jogo"
+        >
+          <div
+            className="w-full max-w-sm rounded-lg border border-[#7f1d1d] p-5 shadow-2xl shadow-black"
+            style={{ backgroundColor: '#100c14' }}
+          >
+            <h2 className="font-display text-lg font-bold text-[#f7efe6] mb-1.5">
+              Iniciar nova campanha?
+            </h2>
+            <p className="text-xs leading-relaxed text-[#cfc2cb] mb-5 a11y-readable-sm">
+              O progresso salvo atual será substituído ao iniciar uma nova campanha com{' '}
+              <span className="text-[#f5efe8] font-semibold">{activeDef.name}</span>.
+            </p>
+            <div className="flex flex-wrap items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setConfirmingNewGame(false)}
+                className="min-h-[44px] px-4 rounded-md border border-[#3a2c40] bg-[#17121f] hover:bg-[#221b2e] text-xs font-semibold text-[#f2ece4]"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmingNewGame(false);
+                  onStartNew();
+                }}
+                className="min-h-[44px] px-4 rounded-md bg-[#dc2626] hover:bg-[#b91c1c] text-xs font-semibold text-white"
+              >
+                Confirmar Novo Jogo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Flat, borderless control hint in bottom safe margin */}
       <div className="relative z-10 px-3 pb-1 sm:px-10 sm:pb-2 lg:px-16 text-[11px] sm:text-xs text-[#b8aeb8] hud-text-stroke leading-snug">

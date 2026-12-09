@@ -14,18 +14,29 @@ import {
   calculateDamage,
   canAcquireAttackToken,
   computeCharacterStats,
+  computeProjectileMaxLife,
+  computeVecnaLightningTargets,
+  resolveAutoAimAngle,
   resolveCircleTileMovement,
-  SAVE_STORAGE_KEY,
   selectBestQuickHealItem,
-  serializeSaveData,
+  writeStoredSaveSafely,
 } from './rules';
-import { computeObjectiveGuidance, ITEM_CATALOG, LORE_DOCUMENTS } from './story';
+import {
+  computeCampaignChapter,
+  computeObjectiveGuidance,
+  DIALOGUES,
+  ITEM_CATALOG,
+  LORE_DOCUMENTS,
+} from './story';
 import type { SoundCueEvent } from './preferences';
 import {
   BIOME_PALETTES,
+  computeEffectiveCanvasDimensions,
   type GraphicsQuality,
   GRAPHICS_QUALITY_PRESETS,
+  isWithinCameraViewport,
   loadGraphicsQualityPreference,
+  shouldKeepGameLoopAlive,
 } from './visualBible';
 import type {
   CharacterId,
@@ -59,6 +70,8 @@ export interface HudSnapshot {
   skillPoints: number;
   specialCooldown: number;
   specialMaxCooldown: number;
+  specialEnergyCost: number;
+  dodgeCooldown: number;
   mapId: MapId;
   mapName: string;
   mapSubtitle: string;
@@ -70,6 +83,8 @@ export interface HudSnapshot {
   quickHealItem: { id: string; name: string; quantity: number } | null;
   activeBoss: { name: string; hp: number; maxHp: number; phase: number; shielded?: boolean } | null;
   curseActive: boolean;
+  shieldActive: boolean;
+  speedBuffActive: boolean;
   score: number;
   minimap: {
     width: number;
@@ -97,6 +112,7 @@ export interface EngineCallbacks {
 }
 
 const PARTICLE_POOL_SIZE = 260;
+const MAX_FLOATING_TEXTS = 36;
 
 export class StrangerThingsEngine {
   private canvas: HTMLCanvasElement;
@@ -152,12 +168,18 @@ export class StrangerThingsEngine {
   private resizeObserver: ResizeObserver | null = null;
   private glowSpriteCache = new Map<string, HTMLCanvasElement>();
   private mapTerrainCanvas: HTMLCanvasElement | null = null;
+  private minimapCanvas: HTMLCanvasElement | null = null;
+  private vignetteCanvas: HTMLCanvasElement | null = null;
+  private terrainBakedForMapId: MapId | null = null;
   private minimapTerrainUrl: string | null = null;
+  private cachedObjectiveGuidance: ReturnType<typeof computeObjectiveGuidance> | null = null;
   private graphicsQuality: GraphicsQuality = loadGraphicsQualityPreference();
   private reducedMotion = false;
   private lastTelegraphCueAt = 0;
   private needsPausedRender = false;
   private storageWarned = false;
+  private vecnaShieldHintShown = false;
+  private lastPointerAimTime = -10;
 
   constructor(canvas: HTMLCanvasElement, initialSave: SaveGameData, callbacks: EngineCallbacks) {
     this.canvas = canvas;
@@ -187,9 +209,9 @@ export class StrangerThingsEngine {
     }
 
     this.player = this.createPlayerFromSave(initialSave);
+    this.handleResize();
     this.loadMap(initialSave.currentMap, initialSave.playerX, initialSave.playerY, false);
     this.attachListeners();
-    this.handleResize();
   }
 
   private getGlowSprite(color: string): HTMLCanvasElement {
@@ -270,30 +292,72 @@ export class StrangerThingsEngine {
 
   public destroy(): void {
     this.stop();
+    this.clearInputs();
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onWindowBlur);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.canvas.removeEventListener('pointerdown', this.onCanvasPointerDown);
     this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+
+    // Release offscreen canvas backing stores cleanly
+    for (const c of [this.mapTerrainCanvas, this.minimapCanvas, this.vignetteCanvas, this.lightCanvas]) {
+      if (c) {
+        c.width = 0;
+        c.height = 0;
+      }
+    }
+    for (const sprite of this.glowSpriteCache.values()) {
+      sprite.width = 0;
+      sprite.height = 0;
+    }
+    this.glowSpriteCache.clear();
+    this.mapTerrainCanvas = null;
+    this.minimapCanvas = null;
+    this.vignetteCanvas = null;
+    this.terrainBakedForMapId = null;
+    this.minimapTerrainUrl = null;
   }
 
   private handleResize(): void {
     const parent = this.canvas.parentElement;
     const rect = parent ? parent.getBoundingClientRect() : { width: window.innerWidth, height: window.innerHeight };
-    this.viewW = Math.max(320, Math.floor(rect.width));
-    this.viewH = Math.max(240, Math.floor(rect.height));
+    const div = GRAPHICS_QUALITY_PRESETS[this.graphicsQuality].lightmapScaleDivisor;
+    const dims = computeEffectiveCanvasDimensions(rect.width, rect.height, div);
+
+    this.viewW = dims.viewW;
+    this.viewH = dims.viewH;
     // Keep 1x pixel buffer so pixel-art stays razor-sharp with 4x lower mobile fill-rate
     this.dpr = 1;
 
-    this.canvas.width = this.viewW;
-    this.canvas.height = this.viewH;
+    let sizeChanged = false;
+    if (this.canvas.width !== this.viewW || this.canvas.height !== this.viewH) {
+      sizeChanged = true;
+      this.canvas.width = this.viewW;
+      this.canvas.height = this.viewH;
+      if (this.vignetteCanvas) {
+        this.vignetteCanvas.width = 0;
+        this.vignetteCanvas.height = 0;
+        this.vignetteCanvas = null;
+      }
+    }
 
     // Resolution-scaled lightmap tuned by graphics quality preset
-    const div = GRAPHICS_QUALITY_PRESETS[this.graphicsQuality].lightmapScaleDivisor;
-    this.lightCanvas.width = Math.max(96, Math.floor(this.viewW / div));
-    this.lightCanvas.height = Math.max(72, Math.floor(this.viewH / div));
+    if (this.lightCanvas.width !== dims.lightW || this.lightCanvas.height !== dims.lightH) {
+      this.lightCanvas.width = dims.lightW;
+      this.lightCanvas.height = dims.lightH;
+    }
+
+    // Re-center camera immediately on orientation change or mobile viewport resize
+    if (sizeChanged && this.player && this.map) {
+      this.camX = this.player.x - this.viewW / 2;
+      this.camY = this.player.y - this.viewH / 2;
+      this.clampCamera();
+    }
+
     this.needsPausedRender = true;
+    this.scheduleNextFrame();
   }
 
   public setGraphicsQuality(quality: GraphicsQuality): void {
@@ -305,6 +369,7 @@ export class StrangerThingsEngine {
     }
     this.handleResize();
     this.needsPausedRender = true;
+    this.scheduleNextFrame();
   }
 
   public setReducedMotion(enabled: boolean): void {
@@ -315,45 +380,85 @@ export class StrangerThingsEngine {
       this.lightningAlpha = 0;
     }
     this.needsPausedRender = true;
+    this.scheduleNextFrame();
+  }
+
+  private shouldKeepLoopAlive(): boolean {
+    return shouldKeepGameLoopAlive({
+      running: this.running,
+      documentHidden: typeof document !== 'undefined' && document.hidden,
+      titleOnlyMode: this.titleOnlyMode,
+      paused: this.paused,
+      needsPausedRender: this.needsPausedRender,
+    });
+  }
+
+  private scheduleNextFrame(resetClock = false): void {
+    if (!this.shouldKeepLoopAlive()) return;
+    if (resetClock) {
+      this.lastTimestamp = performance.now();
+    }
+    if (this.rafId === null) {
+      this.rafId = requestAnimationFrame(this.loop);
+    }
   }
 
   public start(titleOnly = false): void {
     this.titleOnlyMode = titleOnly;
     this.running = true;
     this.paused = false;
-    this.lastTimestamp = performance.now();
-    if (this.rafId === null) {
-      this.rafId = requestAnimationFrame(this.loop);
+    this.needsPausedRender = true;
+    if (!titleOnly) {
+      this.ensureMapTerrainBaked();
+      this.emitHud();
+    } else {
+      synthAudio.setPaused(true);
     }
-    this.emitHud();
+    this.scheduleNextFrame(true);
   }
 
   public stop(): void {
     this.running = false;
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
-      window.clearTimeout(this.rafId);
       this.rafId = null;
     }
   }
 
   public setTitleMode(titleOnly: boolean): void {
+    const wasTitleOnly = this.titleOnlyMode;
     this.titleOnlyMode = titleOnly;
     this.clearInputs();
     this.needsPausedRender = true;
     if (!titleOnly) {
+      this.ensureMapTerrainBaked();
+      if (wasTitleOnly) {
+        const seedCount = Math.round(
+          45 * GRAPHICS_QUALITY_PRESETS[this.graphicsQuality].ambientMoteRateMultiplier
+        );
+        for (let i = 0; i < seedCount; i++) {
+          this.spawnAmbientMote();
+        }
+      }
       synthAudio.unlock();
+      synthAudio.setPaused(this.paused);
       synthAudio.setMood(this.map.musicTrack);
       this.emitHud();
+    } else {
+      synthAudio.setPaused(true);
     }
+    this.scheduleNextFrame(true);
   }
 
   public setPaused(paused: boolean): void {
     this.paused = paused;
-    synthAudio.setPaused(paused);
+    synthAudio.setPaused(paused || this.titleOnlyMode);
     if (paused) {
       this.clearInputs();
       this.needsPausedRender = true;
+      this.scheduleNextFrame();
+    } else {
+      this.scheduleNextFrame(true);
     }
   }
 
@@ -386,12 +491,22 @@ export class StrangerThingsEngine {
       this.player.hp = Math.min(stats.maxHp, Math.max(1, Math.round(nextSave.playerHp || prevRatio * stats.maxHp)));
       this.player.energy = Math.min(stats.maxEnergy, nextSave.playerEnergy ?? this.player.energy);
     }
+    this.needsPausedRender = true;
+    this.scheduleNextFrame();
     this.emitHud();
   }
 
   public getSaveSnapshot(): SaveGameData {
+    const syncedChapter = computeCampaignChapter(
+      this.save.flags,
+      this.save.solvedPuzzles,
+      this.save.defeatedBosses,
+      this.save.collectedDocuments,
+      this.save.chapter
+    );
     return {
       ...this.save,
+      chapter: syncedChapter,
       currentMap: this.map.id,
       playerX: Math.round(this.player.x),
       playerY: Math.round(this.player.y),
@@ -403,16 +518,17 @@ export class StrangerThingsEngine {
   public persistAutoSave(): void {
     const snap = this.getSaveSnapshot();
     this.save = snap;
-    try {
-      localStorage.setItem(SAVE_STORAGE_KEY, serializeSaveData(snap));
-    } catch (err) {
+    const result = writeStoredSaveSafely(snap);
+    if (!result.ok) {
       if (import.meta.env.DEV) {
-        console.warn('[save] Falha ao gravar autosave no localStorage:', err);
+        console.warn('[save] Falha ao gravar autosave no localStorage:', result.reason);
       }
       if (!this.storageWarned) {
         this.storageWarned = true;
         this.callbacks.onNotice(
-          'Armazenamento local indisponível — use Exportar Save JSON na pausa para guardar seu progresso.',
+          result.reason === 'quota'
+            ? 'Espaço de armazenamento local cheio — use Exportar Save JSON na pausa para guardar seu progresso.'
+            : 'Armazenamento local indisponível — use Exportar Save JSON na pausa para guardar seu progresso.',
           'warning'
         );
       }
@@ -429,14 +545,39 @@ export class StrangerThingsEngine {
     this.callbacks.onNotice(`Viagem rápida: ${dest.name}`, 'info');
   }
 
-  public healAndClearCurse(hp: number, energy: number, clearsCurse: boolean): void {
+  public healAndClearCurse(
+    hp: number,
+    energy: number,
+    clearsCurse: boolean,
+    explicitHpGain?: number,
+    explicitEnGain?: number
+  ): void {
+    const prevHp = this.player.hp;
+    const prevEn = this.player.energy;
     this.player.hp = Math.min(this.player.maxHp, hp);
     this.player.energy = Math.min(this.player.maxEnergy, energy);
+    const hpGain = Math.max(
+      0,
+      Math.round(explicitHpGain !== undefined ? explicitHpGain : this.player.hp - prevHp)
+    );
+    const enGain = Math.max(
+      0,
+      Math.round(explicitEnGain !== undefined ? explicitEnGain : this.player.energy - prevEn)
+    );
     if (clearsCurse) {
       this.player.curseSlowTimer = 0;
     }
-    this.spawnParticles(this.player.x, this.player.y - 8, 14, '#34d399', 80, true);
-    synthAudio.playSfx('pickup');
+    this.spawnParticles(this.player.x, this.player.y - 8, 16, '#34d399', 85, true);
+    const label = clearsCurse
+      ? 'TRANSE CURADO!'
+      : hpGain > 0
+      ? `+${hpGain} HP`
+      : enGain > 0
+      ? `+${enGain} EN`
+      : 'RESTAURADO';
+    this.spawnFloatingText(this.player.x, this.player.y - 32, label, '#6ee7b7', true);
+    synthAudio.playSfx('heal');
+    this.callbacks.onSoundCue?.('heal');
     this.persistAutoSave();
     this.emitHud();
   }
@@ -505,7 +646,16 @@ export class StrangerThingsEngine {
   };
 
   private onVisibilityChange = (): void => {
-    if (document.hidden) this.clearInputs();
+    if (document.hidden) {
+      this.clearInputs();
+      if (this.rafId !== null) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = null;
+      }
+    } else {
+      this.needsPausedRender = true;
+      this.scheduleNextFrame(true);
+    }
   };
 
   private onCanvasPointerDown = (e: PointerEvent): void => {
@@ -518,6 +668,7 @@ export class StrangerThingsEngine {
     const wy = e.clientY - rect.top + this.camY;
     this.player.aimAngle = Math.atan2(wy - this.player.y, wx - this.player.x);
     this.updateFacingFromAngle(this.player.aimAngle);
+    this.lastPointerAimTime = this.worldTime;
     this.attackBuffer = 0.14;
   };
 
@@ -537,14 +688,22 @@ export class StrangerThingsEngine {
     this.projectiles = [];
     this.hazards = [];
     this.floatingTexts = [];
+    for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
+      this.particles[i].active = false;
+    }
+    this.particleCursor = 0;
     this.mapFadeAlpha = 0.9;
+    this.vecnaShieldHintShown = false;
+    this.terrainBakedForMapId = null;
 
     if (!this.save.discoveredMaps.includes(mapId)) {
       this.save.discoveredMaps = [...this.save.discoveredMaps, mapId];
     }
 
-    // Pre-bake static HD Pixel Art tilemap once per map transition (1 drawImage per frame!)
-    this.bakeMapTerrain();
+    // Defer heavy terrain baking while sitting on the opaque Title Screen (faster cold start)
+    if (!this.titleOnlyMode) {
+      this.ensureMapTerrainBaked();
+    }
 
     // Spawn enemies for this map (skip already defeated bosses)
     this.enemies = [];
@@ -560,11 +719,11 @@ export class StrangerThingsEngine {
 
     if (!this.titleOnlyMode) {
       synthAudio.setMood(this.map.musicTrack);
-    }
-
-    // Ambient ash spores seed
-    for (let i = 0; i < 45; i++) {
-      this.spawnAmbientMote();
+      // Ambient ash spores seed scaled by graphics quality preset
+      const seedCount = Math.round(45 * GRAPHICS_QUALITY_PRESETS[this.graphicsQuality].ambientMoteRateMultiplier);
+      for (let i = 0; i < seedCount; i++) {
+        this.spawnAmbientMote();
+      }
     }
 
     if (saveAfter) {
@@ -573,15 +732,27 @@ export class StrangerThingsEngine {
     this.emitHud();
   }
 
+  private ensureMapTerrainBaked(): void {
+    if (this.terrainBakedForMapId === this.map.id && this.mapTerrainCanvas) {
+      return;
+    }
+    this.bakeMapTerrain();
+  }
+
   private bakeMapTerrain(): void {
     const ts = this.map.tileSize;
     const w = this.map.width;
     const h = this.map.height;
     const tiles = this.map.tiles;
-    const c = document.createElement('canvas');
-    c.width = w * ts;
-    c.height = h * ts;
+    const targetW = w * ts;
+    const targetH = h * ts;
+    const c = this.mapTerrainCanvas || document.createElement('canvas');
+    if (c.width !== targetW || c.height !== targetH) {
+      c.width = targetW;
+      c.height = targetH;
+    }
     const tctx = c.getContext('2d')!;
+    tctx.clearRect(0, 0, targetW, targetH);
     tctx.imageSmoothingEnabled = false;
 
     const isSolidTile = (r: number, col: number): boolean => {
@@ -850,12 +1021,17 @@ export class StrangerThingsEngine {
     }
 
     this.mapTerrainCanvas = c;
+    this.terrainBakedForMapId = this.map.id;
 
-    // Pass 4: Bake crisp 1px-per-tile navigable minimap silhouette image
-    const mc = document.createElement('canvas');
-    mc.width = w;
-    mc.height = h;
+    // Pass 4: Reuse a single minimap canvas to bake crisp 1px-per-tile silhouette
+    const mc = this.minimapCanvas || document.createElement('canvas');
+    if (mc.width !== w || mc.height !== h) {
+      mc.width = w;
+      mc.height = h;
+    }
+    this.minimapCanvas = mc;
     const mctx = mc.getContext('2d')!;
+    mctx.clearRect(0, 0, w, h);
     mctx.imageSmoothingEnabled = false;
     for (let r = 0; r < h; r++) {
       for (let col = 0; col < w; col++) {
@@ -950,8 +1126,10 @@ export class StrangerThingsEngine {
   }
 
   private loop = (ts: number): void => {
+    this.rafId = null;
     if (!this.running) return;
-    const frameStart = performance.now();
+    if (typeof document !== 'undefined' && document.hidden) return;
+
     const rawDt = (ts - this.lastTimestamp) / 1000;
     this.lastTimestamp = ts;
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
@@ -959,8 +1137,12 @@ export class StrangerThingsEngine {
     this.worldTime += dt;
 
     if (this.titleOnlyMode) {
-      this.updateTitleParticles(dt);
-      this.renderTitleAtmosphere();
+      // TitleScreen is an opaque z-20 key-art view; clear canvas once and stop idle RAF
+      if (this.needsPausedRender) {
+        this.needsPausedRender = false;
+        this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+        this.ctx.clearRect(0, 0, this.viewW, this.viewH);
+      }
     } else if (!this.paused) {
       this.update(dt);
       this.render();
@@ -969,62 +1151,8 @@ export class StrangerThingsEngine {
       this.render();
     }
 
-    const elapsed = performance.now() - frameStart;
-    if (elapsed > 6) {
-      this.rafId = window.setTimeout(() => {
-        if (this.running) this.rafId = requestAnimationFrame(this.loop);
-      }, 32) as unknown as number;
-    } else {
-      this.rafId = requestAnimationFrame(this.loop);
-    }
+    this.scheduleNextFrame();
   };
-
-  private updateTitleParticles(dt: number): void {
-    if (Math.random() < 0.45) {
-      const p = this.particles[this.particleCursor];
-      this.particleCursor = (this.particleCursor + 1) % PARTICLE_POOL_SIZE;
-      p.active = true;
-      p.x = Math.random() * this.viewW;
-      p.y = this.viewH + 10;
-      p.vx = -12 + Math.random() * 24;
-      p.vy = -18 - Math.random() * 28;
-      p.size = 1.5 + Math.random() * 2.5;
-      p.color = Math.random() > 0.35 ? '#e2e8f0' : '#fb7185';
-      p.alpha = 0.25 + Math.random() * 0.5;
-      p.life = 0;
-      p.maxLife = 4 + Math.random() * 4;
-      p.gravity = 0;
-      p.additive = p.color === '#fb7185';
-    }
-    for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
-      const p = this.particles[i];
-      if (!p.active) continue;
-      p.life += dt;
-      if (p.life >= p.maxLife) {
-        p.active = false;
-        continue;
-      }
-      p.x += p.vx * dt + Math.sin(this.worldTime + i) * 6 * dt;
-      p.y += p.vy * dt;
-    }
-  }
-
-  private renderTitleAtmosphere(): void {
-    const ctx = this.ctx;
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.clearRect(0, 0, this.viewW, this.viewH);
-
-    // Floating Upside Down ash & embers overlay
-    for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
-      const p = this.particles[i];
-      if (!p.active) continue;
-      const fade = Math.sin((p.life / p.maxLife) * Math.PI);
-      ctx.globalAlpha = p.alpha * fade;
-      ctx.fillStyle = p.color;
-      ctx.fillRect(Math.round(p.x), Math.round(p.y), Math.ceil(p.size), Math.ceil(p.size));
-    }
-    ctx.globalAlpha = 1;
-  }
 
   private update(dt: number): void {
     // Track play time
@@ -1206,6 +1334,7 @@ export class StrangerThingsEngine {
       }
       synthAudio.playSfx('dodge');
       this.spawnParticles(p.x, p.y, 10, charDef.accentColor, 100, true);
+      this.emitHud();
     }
 
     let moveX = 0;
@@ -1221,6 +1350,7 @@ export class StrangerThingsEngine {
     } else if (len > 0.08) {
       let spd = stats.speed;
       if (p.buffSpeedTimer > 0) spd *= 1.38;
+      if (p.shieldTimer > 0) spd *= 1.18;
       if (p.curseSlowTimer > 0) spd *= 0.62;
       moveX = ix * spd * dt;
       moveY = iy * spd * dt;
@@ -1234,8 +1364,7 @@ export class StrangerThingsEngine {
     p.x = res.x;
     p.y = res.y;
 
-    // Auto-aim slight magnetism toward nearest visible enemy when attacking via keyboard/touch
-    const nearestEnemy = this.findNearestEnemy(p.x, p.y, stats.attackRange + 50);
+    const useSoftAutoAim = this.worldTime - this.lastPointerAimTime > 0.45;
 
     // Primary Attack
     if (this.attackBuffer > 0 && p.attackCooldownTimer <= 0 && p.dodgeTimer <= 0) {
@@ -1244,8 +1373,14 @@ export class StrangerThingsEngine {
       p.attackTimer = 0.18;
       p.scaleX = 1.15;
       p.scaleY = 0.88;
-      if (nearestEnemy && len < 0.1) {
-        p.aimAngle = Math.atan2(nearestEnemy.y - p.y, nearestEnemy.x - p.x);
+      if (useSoftAutoAim) {
+        p.aimAngle = resolveAutoAimAngle(
+          p.x,
+          p.y,
+          p.aimAngle,
+          this.enemies,
+          stats.attackRange + 75
+        );
         this.updateFacingFromAngle(p.aimAngle);
       }
       this.performPrimaryAttack(charDef.attackStyle, stats, charDef.accentColor);
@@ -1263,7 +1398,18 @@ export class StrangerThingsEngine {
       p.attackTimer = 0.25;
       p.scaleX = 0.84;
       p.scaleY = 1.22;
+      if (useSoftAutoAim) {
+        p.aimAngle = resolveAutoAimAngle(
+          p.x,
+          p.y,
+          p.aimAngle,
+          this.enemies,
+          Math.max(260, stats.attackRange + 85)
+        );
+        this.updateFacingFromAngle(p.aimAngle);
+      }
       this.performSpecialAbility(charId, stats, charDef.accentColor);
+      this.emitHud();
     }
 
     // Interact with nearby NPC / Document / Puzzle / Chest / Checkpoint / Anchor / Portal
@@ -1344,78 +1490,84 @@ export class StrangerThingsEngine {
       synthAudio.playSfx('attack_shot');
       this.trauma = Math.min(1, this.trauma + 0.16);
       const pellets = 4;
+      const pelletSpeed = 480;
+      const pelletLife = computeProjectileMaxLife(stats.attackRange, pelletSpeed);
       for (let i = 0; i < pellets; i++) {
-        const spread = (i - (pellets - 1) / 2) * 0.13;
+        const spread = (i - (pellets - 1) / 2) * 0.105;
         const a = angle + spread;
         this.projectiles.push({
           id: this.nextEntityId++,
           fromPlayer: true,
           x: p.x + Math.cos(a) * 18,
           y: p.y + Math.sin(a) * 18,
-          vx: Math.cos(a) * 480,
-          vy: Math.sin(a) * 480,
+          vx: Math.cos(a) * pelletSpeed,
+          vy: Math.sin(a) * pelletSpeed,
           radius: 5,
-          damage: Math.round(stats.attack * 0.44),
+          damage: Math.round(stats.attack * 0.48),
           color: '#fde68a',
           glowColor: accent,
           life: 0,
-          maxLife: 0.45,
+          maxLife: pelletLife,
           kind: 'shotgun',
+          defenseFactor: 0.25,
         });
       }
       this.spawnParticles(p.x + Math.cos(angle) * 20, p.y + Math.sin(angle) * 20, 8, '#fbbf24', 150, true);
     } else if (style === 'psychic') {
       synthAudio.playSfx('attack_psychic');
+      const speed = 390;
       this.projectiles.push({
         id: this.nextEntityId++,
         fromPlayer: true,
         x: p.x + Math.cos(angle) * 20,
         y: p.y + Math.sin(angle) * 20,
-        vx: Math.cos(angle) * 390,
-        vy: Math.sin(angle) * 390,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
         radius: 10,
         damage: stats.attack,
         color: '#fda4af',
         glowColor: '#e11d48',
         life: 0,
-        maxLife: 0.72,
+        maxLife: computeProjectileMaxLife(stats.attackRange, speed),
         piercing: true,
         kind: 'psychic',
         hitIds: new Set(),
       });
     } else if (style === 'gadget') {
       synthAudio.playSfx('attack_psychic');
+      const speed = 380;
       this.projectiles.push({
         id: this.nextEntityId++,
         fromPlayer: true,
         x: p.x + Math.cos(angle) * 18,
         y: p.y + Math.sin(angle) * 18,
-        vx: Math.cos(angle) * 360,
-        vy: Math.sin(angle) * 360,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
         radius: 9,
         damage: stats.attack,
         color: '#bae6fd',
         glowColor: '#38bdf8',
         life: 0,
-        maxLife: 0.62,
+        maxLife: computeProjectileMaxLife(stats.attackRange, speed),
         kind: 'sonic',
       });
     } else {
-      // Ranged slingshot (Max / Lucas)
+      // Ranged slingshot (Max / Lucas) — honors each character's distinct attackRange
       synthAudio.playSfx('attack_shot');
+      const speed = 470;
       this.projectiles.push({
         id: this.nextEntityId++,
         fromPlayer: true,
         x: p.x + Math.cos(angle) * 18,
         y: p.y + Math.sin(angle) * 18,
-        vx: Math.cos(angle) * 460,
-        vy: Math.sin(angle) * 460,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
         radius: 6,
         damage: stats.attack,
         color: '#ffffff',
         glowColor: accent,
         life: 0,
-        maxLife: 0.7,
+        maxLife: computeProjectileMaxLife(stats.attackRange, speed),
         kind: 'slingshot',
       });
     }
@@ -1433,6 +1585,7 @@ export class StrangerThingsEngine {
     if (charId === 'eleven') {
       // 360 Telekinetic Shockwave + Stun
       this.spawnParticles(p.x, p.y, 28, '#f43f5e', 240, true);
+      // Visual expanding shockwave ring (damage is applied deterministically below)
       this.hazards.push({
         id: this.nextEntityId++,
         x: p.x,
@@ -1441,7 +1594,7 @@ export class StrangerThingsEngine {
         maxRadius: 170,
         warningTimer: 0,
         activeTimer: 0.3,
-        damage: stats.attack * 1.55 + stats.specialPowerBonus,
+        damage: 0,
         color: '#e11d48',
         kind: 'sonic_trap',
         fromPlayer: true,
@@ -1464,14 +1617,14 @@ export class StrangerThingsEngine {
       }
       this.spawnFloatingText(p.x, p.y - 28, 'CHOQUE TELECINÉTICO!', '#fda4af');
     } else if (charId === 'steve') {
-      // 360 Whirlwind Nail Bat + Protective Shield
+      // 360 Whirlwind Nail Bat + Protective Shield (with forward pace boost)
       p.shieldTimer = 4.5;
-      this.meleeSwingArc = { angle: p.aimAngle, timer: 0.28, maxTimer: 0.28, color: '#f59e0b', radius: 130 };
+      this.meleeSwingArc = { angle: p.aimAngle, timer: 0.28, maxTimer: 0.28, color: '#f59e0b', radius: 138 };
       this.spawnParticles(p.x, p.y, 24, '#fbbf24', 190, true);
       for (const e of this.enemies) {
         if (e.state === 'ko') continue;
         const d = Math.hypot(e.x - p.x, e.y - p.y);
-        if (d <= 145) {
+        if (d <= 152) {
           const a = Math.atan2(e.y - p.y, e.x - p.x);
           this.damageEnemy(
             e,
@@ -1498,19 +1651,20 @@ export class StrangerThingsEngine {
       }
       this.spawnFloatingText(p.x, p.y - 28, 'FITA CASSETE ATIVA!', '#fda4af');
     } else if (charId === 'dustin') {
-      // Deploy Sonic Electric Trap at player position
+      // Deploy deterministic Sonic Electric Trap at player position
       this.hazards.push({
         id: this.nextEntityId++,
         x: p.x,
         y: p.y,
-        radius: 130,
-        maxRadius: 130,
+        radius: 135,
+        maxRadius: 135,
         warningTimer: 0,
-        activeTimer: 3.4,
-        damage: Math.round((stats.attack * 1.3 + stats.specialPowerBonus) * 0.45),
+        activeTimer: 3.6,
+        damage: Math.round((stats.attack * 1.35 + stats.specialPowerBonus) * 0.52),
         color: '#38bdf8',
         kind: 'sonic_trap',
         fromPlayer: true,
+        tickCooldown: 0.08,
       });
       this.spawnParticles(p.x, p.y, 20, '#38bdf8', 160, true);
       this.spawnFloatingText(p.x, p.y - 28, 'ARMADILHA SÔNICA!', '#7dd3fc');
@@ -1540,7 +1694,7 @@ export class StrangerThingsEngine {
     } else if (charId === 'nancy') {
       // Concentrated Armor-Piercing Shotgun Fan
       for (let i = -2; i <= 2; i++) {
-        const a = p.aimAngle + i * 0.11;
+        const a = p.aimAngle + i * 0.1;
         this.projectiles.push({
           id: this.nextEntityId++,
           fromPlayer: true,
@@ -1557,6 +1711,7 @@ export class StrangerThingsEngine {
           piercing: true,
           kind: 'shotgun',
           hitIds: new Set(),
+          defenseFactor: 0.28,
         });
       }
       this.spawnFloatingText(p.x, p.y - 28, 'RAJADA INVESTIGATIVA!', '#e9d5ff');
@@ -1595,7 +1750,15 @@ export class StrangerThingsEngine {
         );
         const itemDef = ITEM_CATALOG[target.itemId];
         this.spawnParticles(target.x, target.y, 18, '#fbbf24', 130, true);
+        this.spawnFloatingText(
+          target.x,
+          target.y - 26,
+          `+${itemDef?.name || target.itemId}`,
+          '#fde68a',
+          false
+        );
         synthAudio.playSfx('pickup');
+        this.callbacks.onSoundCue?.('item_pickup');
         this.persistAutoSave();
         this.callbacks.onNotice(
           `Coletado: ${itemDef?.name || target.itemId} x${target.itemQty || 1}`,
@@ -1634,8 +1797,14 @@ export class StrangerThingsEngine {
         (this.save.flags.anchor_1 ? 1 : 0) +
         (this.save.flags.anchor_2 ? 1 : 0) +
         (this.save.flags.anchor_3 ? 1 : 0);
+      this.save.chapter = computeCampaignChapter(
+        this.save.flags,
+        this.save.solvedPuzzles,
+        this.save.defeatedBosses,
+        this.save.collectedDocuments,
+        this.save.chapter
+      );
       if (count >= 3) {
-        this.save.chapter = Math.max(this.save.chapter, 7);
         this.callbacks.onNotice(
           'Todas as 3 Âncoras Psíquicas purificadas! O escudo de Vecna caiu!',
           'success'
@@ -1683,23 +1852,35 @@ export class StrangerThingsEngine {
       const dist = Math.hypot(dx, dy);
       const angToPlayer = Math.atan2(dy, dx);
 
-      // Boss phase transitions
+      // Boss phase transitions with crisp readable roar beat
       if (e.kind === 'alpha_demogorgon' && e.hp < e.maxHp * 0.5 && e.bossPhase === 1) {
         e.bossPhase = 2;
+        e.state = 'recover';
+        e.stateTimer = 0.55;
+        e.hasAttackToken = false;
         this.trauma = Math.min(1, this.trauma + 0.5);
+        this.spawnParticles(e.x, e.y, 26, '#f43f5e', 190, true);
         this.spawnFloatingText(e.x, e.y - 36, 'FASE 2 — FÚRIA ALFA!', '#f43f5e', true);
         synthAudio.playSfx('clock_chime');
         this.callbacks.onSoundCue?.('boss_phase');
       } else if (e.kind === 'vecna') {
         if (e.hp < e.maxHp * 0.66 && e.bossPhase === 1) {
           e.bossPhase = 2;
+          e.state = 'recover';
+          e.stateTimer = 0.55;
+          e.hasAttackToken = false;
           this.trauma = Math.min(1, this.trauma + 0.55);
+          this.spawnParticles(e.x, e.y, 28, '#e11d48', 200, true);
           this.spawnFloatingText(e.x, e.y - 42, 'FASE 2 — O RELÓGIO BADALA!', '#f43f5e', true);
           synthAudio.playSfx('clock_chime');
           this.callbacks.onSoundCue?.('clock_chime');
         } else if (e.hp < e.maxHp * 0.33 && e.bossPhase === 2) {
           e.bossPhase = 3;
+          e.state = 'recover';
+          e.stateTimer = 0.6;
+          e.hasAttackToken = false;
           this.trauma = Math.min(1, this.trauma + 0.7);
+          this.spawnParticles(e.x, e.y, 34, '#fda4af', 220, true);
           this.spawnFloatingText(e.x, e.y - 42, 'FASE 3 — TEMPESTADE RUBRA!', '#fda4af', true);
           synthAudio.playSfx('clock_chime');
           this.callbacks.onSoundCue?.('boss_phase');
@@ -1835,6 +2016,7 @@ export class StrangerThingsEngine {
         radius: 18,
         maxRadius: 115,
         warningTimer: 0.45,
+        initialWarning: 0.45,
         activeTimer: 0.35,
         damage: e.damage,
         color: '#f43f5e',
@@ -1868,17 +2050,17 @@ export class StrangerThingsEngine {
       // Multi-phase Vecna moveset!
       const roll = Math.random();
       if (e.bossPhase >= 3 && roll < 0.45) {
-        // Phase 3: Crimson Lightning Strikes at player & flank
-        for (let k = 0; k < 3; k++) {
-          const ox = k === 0 ? 0 : (Math.random() - 0.5) * 180;
-          const oy = k === 0 ? 0 : (Math.random() - 0.5) * 180;
+        // Phase 3: 3 well-spaced Crimson Lightning Strikes (center + 2 opposite flank strikes)
+        const targets = computeVecnaLightningTargets(p.x, p.y, this.map, this.worldTime * 1.7);
+        for (const pt of targets) {
           this.hazards.push({
             id: this.nextEntityId++,
-            x: p.x + ox,
-            y: p.y + oy,
+            x: pt.x,
+            y: pt.y,
             radius: 62,
             maxRadius: 62,
             warningTimer: 0.72,
+            initialWarning: 0.72,
             activeTimer: 0.28,
             damage: e.damage,
             color: '#f43f5e',
@@ -1897,6 +2079,7 @@ export class StrangerThingsEngine {
           radius: 92,
           maxRadius: 92,
           warningTimer: 0.75,
+          initialWarning: 0.75,
           activeTimer: 0.4,
           damage: e.damage,
           color: '#e11d48',
@@ -1947,6 +2130,7 @@ export class StrangerThingsEngine {
           radius: 110,
           maxRadius: 110,
           warningTimer: 0.5,
+          initialWarning: 0.5,
           activeTimer: 0.3,
           damage: e.damage,
           color: '#ef4444',
@@ -1996,7 +2180,15 @@ export class StrangerThingsEngine {
           if (pr.hitIds?.has(e.id)) continue;
           if (Math.hypot(e.x - pr.x, e.y - pr.y) <= e.radius + pr.radius) {
             const ang = Math.atan2(pr.vy, pr.vx);
-            this.damageEnemy(e, pr.damage, stats.critChance, 1, Math.cos(ang) * 140, Math.sin(ang) * 140);
+            this.damageEnemy(
+              e,
+              pr.damage,
+              stats.critChance,
+              1,
+              Math.cos(ang) * 140,
+              Math.sin(ang) * 140,
+              pr.defenseFactor
+            );
             if (pr.piercing && pr.hitIds) {
               pr.hitIds.add(e.id);
             } else {
@@ -2034,12 +2226,20 @@ export class StrangerThingsEngine {
 
       h.activeTimer -= dt;
       if (h.fromPlayer) {
-        // Player sonic trap ticks damage to nearby enemies
-        if (Math.random() < dt * 4.5) {
-          for (const e of this.enemies) {
-            if (e.state === 'ko') continue;
-            if (Math.hypot(e.x - h.x, e.y - h.y) <= h.maxRadius) {
-              this.damageEnemy(e, h.damage, 0.1, 1, 0, 0);
+        // Player sonic trap pulses deterministically every 0.45s and disrupts regular mobs
+        if (h.damage > 0) {
+          h.tickCooldown = (h.tickCooldown ?? 0.45) - dt;
+          if (h.tickCooldown <= 0) {
+            h.tickCooldown = 0.45;
+            this.spawnParticles(h.x, h.y, 8, '#7dd3fc', 125, true);
+            for (const e of this.enemies) {
+              if (e.state === 'ko') continue;
+              if (Math.hypot(e.x - h.x, e.y - h.y) <= h.maxRadius) {
+                if (!e.isBoss) {
+                  e.stunTimer = Math.max(e.stunTimer, 0.32);
+                }
+                this.damageEnemy(e, h.damage, 0.14, 1, 0, 0);
+              }
             }
           }
         }
@@ -2066,7 +2266,8 @@ export class StrangerThingsEngine {
     critChance: number,
     mult: number,
     knockX: number,
-    knockY: number
+    knockY: number,
+    defenseFactor?: number
   ): void {
     // Vecna shield reduction if 3 psychic anchors aren't all purified yet
     let shieldMult = 1;
@@ -2077,6 +2278,13 @@ export class StrangerThingsEngine {
         (this.save.flags.anchor_3 ? 1 : 0);
       if (purified < 3) {
         shieldMult = 0.45;
+        if (!this.vecnaShieldHintShown) {
+          this.vecnaShieldHintShown = true;
+          this.callbacks.onNotice(
+            `Escudo de Vecna ativo (${purified}/3 Âncoras)! Purifique as 3 Âncoras Psíquicas para dano total.`,
+            'warning'
+          );
+        }
       }
     }
 
@@ -2085,6 +2293,7 @@ export class StrangerThingsEngine {
       targetDefense: e.isBoss ? 8 : 3,
       critChance,
       multiplier: mult,
+      defenseFactor,
     });
 
     e.hp = Math.max(0, e.hp - damage);
@@ -2126,7 +2335,13 @@ export class StrangerThingsEngine {
           this.save.defeatedBosses = [...this.save.defeatedBosses, 'alpha_demogorgon'];
         }
         this.save.flags = { ...this.save.flags, alpha_demogorgon_defeated: true };
-        this.save.chapter = Math.max(this.save.chapter, 6);
+        this.save.chapter = computeCampaignChapter(
+          this.save.flags,
+          this.save.solvedPuzzles,
+          this.save.defeatedBosses,
+          this.save.collectedDocuments,
+          this.save.chapter
+        );
         this.persistAutoSave();
         this.callbacks.onNotice(
           'Demogorgon Alfa derrotado! A fenda para o Mundo Invertido foi aberta!',
@@ -2137,6 +2352,13 @@ export class StrangerThingsEngine {
           this.save.defeatedBosses = [...this.save.defeatedBosses, 'vecna'];
         }
         this.save.flags = { ...this.save.flags, vecna_defeated: true };
+        this.save.chapter = computeCampaignChapter(
+          this.save.flags,
+          this.save.solvedPuzzles,
+          this.save.defeatedBosses,
+          this.save.collectedDocuments,
+          this.save.chapter
+        );
         this.save.stats.score += 5000;
         this.save.stats.bestScore = Math.max(this.save.stats.bestScore, this.save.stats.score);
         this.persistAutoSave();
@@ -2313,7 +2535,11 @@ export class StrangerThingsEngine {
   }
 
   private updateParticles(dt: number): void {
-    for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
+    const cap = Math.min(
+      PARTICLE_POOL_SIZE,
+      GRAPHICS_QUALITY_PRESETS[this.graphicsQuality].maxActiveParticles
+    );
+    for (let i = 0; i < cap; i++) {
       const p = this.particles[i];
       if (!p.active) continue;
       p.life += dt;
@@ -2327,6 +2553,9 @@ export class StrangerThingsEngine {
   }
 
   private spawnFloatingText(x: number, y: number, text: string, color: string, isCrit = false): void {
+    if (this.floatingTexts.length >= MAX_FLOATING_TEXTS) {
+      this.floatingTexts.shift();
+    }
     this.floatingTexts.push({
       id: this.nextEntityId++,
       x,
@@ -2364,6 +2593,7 @@ export class StrangerThingsEngine {
       defeatedBosses: this.save.defeatedBosses,
       collectedDocuments: this.save.collectedDocuments,
     });
+    this.cachedObjectiveGuidance = guidance;
     const near = this.findNearestInteractable(96);
     const boss = this.enemies.find((e) => e.isBoss && e.state !== 'ko') || null;
     const anchorsDone =
@@ -2392,6 +2622,8 @@ export class StrangerThingsEngine {
       skillPoints: prog.skillPoints,
       specialCooldown: Math.max(0, Number(p.specialCooldownTimer.toFixed(1))),
       specialMaxCooldown: stats.specialCooldown,
+      specialEnergyCost: stats.specialEnergyCost,
+      dodgeCooldown: Math.max(0, Number(p.dodgeCooldownTimer.toFixed(1))),
       mapId: this.map.id,
       mapName: this.map.name,
       mapSubtitle: this.map.subtitle,
@@ -2413,6 +2645,8 @@ export class StrangerThingsEngine {
           }
         : null,
       curseActive: p.curseSlowTimer > 0,
+      shieldActive: p.shieldTimer > 0,
+      speedBuffActive: p.buffSpeedTimer > 0,
       score: this.save.stats.score,
       minimap: {
         width: this.map.width,
@@ -2446,7 +2680,37 @@ export class StrangerThingsEngine {
     });
   }
 
+  private getLowHpVignetteCanvas(): HTMLCanvasElement {
+    if (
+      this.vignetteCanvas &&
+      this.vignetteCanvas.width === this.viewW &&
+      this.vignetteCanvas.height === this.viewH
+    ) {
+      return this.vignetteCanvas;
+    }
+    const vc = this.vignetteCanvas || document.createElement('canvas');
+    vc.width = this.viewW;
+    vc.height = this.viewH;
+    const vctx = vc.getContext('2d')!;
+    vctx.clearRect(0, 0, this.viewW, this.viewH);
+    const vg = vctx.createRadialGradient(
+      this.viewW / 2,
+      this.viewH / 2,
+      this.viewW * 0.25,
+      this.viewW / 2,
+      this.viewH / 2,
+      this.viewW * 0.72
+    );
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(1, 'rgba(185, 28, 28, 1)');
+    vctx.fillStyle = vg;
+    vctx.fillRect(0, 0, this.viewW, this.viewH);
+    this.vignetteCanvas = vc;
+    return vc;
+  }
+
   private render(): void {
+    this.ensureMapTerrainBaked();
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.imageSmoothingEnabled = false;
@@ -2475,21 +2739,31 @@ export class StrangerThingsEngine {
       }
     }
 
-    // 2. Render 1986 Neon Landmark Signs in Hawkins
+    // 2. Render 1986 Neon Landmark Signs in Hawkins (viewport-culled)
     if (this.map.id === 'hawkins') {
-      this.renderNeonSign(ctx, 7.5 * ts, 7.18 * ts, 'FAMILY VIDEO', '#38bdf8', '#0ea5e9');
-      this.renderNeonSign(ctx, 26.5 * ts, 7.18 * ts, 'PALACE ARCADE', '#f472b6', '#ec4899');
-      this.renderNeonSign(ctx, 7 * ts, 21.18 * ts, 'HAWKINS POST', '#fbbf24', '#f59e0b');
+      if (isWithinCameraViewport(7.5 * ts, 7.18 * ts, ox, oy, this.viewW, this.viewH, 120)) {
+        this.renderNeonSign(ctx, 7.5 * ts, 7.18 * ts, 'FAMILY VIDEO', '#38bdf8', '#0ea5e9');
+      }
+      if (isWithinCameraViewport(26.5 * ts, 7.18 * ts, ox, oy, this.viewW, this.viewH, 120)) {
+        this.renderNeonSign(ctx, 26.5 * ts, 7.18 * ts, 'PALACE ARCADE', '#f472b6', '#ec4899');
+      }
+      if (isWithinCameraViewport(7 * ts, 21.18 * ts, ox, oy, this.viewW, this.viewH, 120)) {
+        this.renderNeonSign(ctx, 7 * ts, 21.18 * ts, 'HAWKINS POST', '#fbbf24', '#f59e0b');
+      }
     }
 
-    // 3. Render Portals & Directional Floor Glows
+    // 3. Render Visible Portals & Directional Floor Glows
     for (const portal of this.map.portals) {
-      this.renderPortalMarker(ctx, portal);
+      if (isWithinCameraViewport(portal.x, portal.y, ox, oy, this.viewW, this.viewH, 128)) {
+        this.renderPortalMarker(ctx, portal);
+      }
     }
 
     // 4. Render Telegraphed Hazard Zones & Attack Sight Lines
     for (const h of this.hazards) {
-      this.renderHazardZone(ctx, h);
+      if (isWithinCameraViewport(h.x, h.y, ox, oy, this.viewW, this.viewH, h.maxRadius + 32)) {
+        this.renderHazardZone(ctx, h);
+      }
     }
     for (const e of this.enemies) {
       if (e.state === 'windup') {
@@ -2497,17 +2771,21 @@ export class StrangerThingsEngine {
       }
     }
 
-    // 5. Depth-sorted Actors & Interactive Props (Y-sort for crisp top-down overlap)
+    // 5. Depth-sorted Visible Actors & Interactive Props (Y-sort for crisp top-down overlap)
     type DrawItem = { y: number; draw: () => void };
     const drawList: DrawItem[] = [];
 
     for (const item of this.map.interactables) {
+      if (!isWithinCameraViewport(item.x, item.y, ox, oy, this.viewW, this.viewH, 110)) {
+        continue;
+      }
+      const dlgFlag = item.dialogueId ? DIALOGUES[item.dialogueId]?.onCompleteFlag : undefined;
       const done =
         (item.kind === 'chest' && this.save.openedChests.includes(item.id)) ||
         (item.kind === 'document' && !!item.documentId && this.save.collectedDocuments.includes(item.documentId)) ||
         (item.kind === 'puzzle' && !!item.puzzleId && this.save.solvedPuzzles.includes(item.puzzleId)) ||
         (item.kind === 'anchor' && !!item.flagToSet && !!this.save.flags[item.flagToSet]) ||
-        (item.kind === 'npc' && item.dialogueId === 'intro_robin' && !!this.save.flags.met_robin);
+        ((item.kind === 'npc' || item.kind === 'lore_prop') && !!dlgFlag && !!this.save.flags[dlgFlag]);
       drawList.push({
         y: item.y,
         draw: () => {
@@ -2531,6 +2809,9 @@ export class StrangerThingsEngine {
     }
 
     for (const e of this.enemies) {
+      if (!isWithinCameraViewport(e.x, e.y, ox, oy, this.viewW, this.viewH, 110)) {
+        continue;
+      }
       drawList.push({
         y: e.y,
         draw: () => {
@@ -2623,8 +2904,11 @@ export class StrangerThingsEngine {
       item.draw();
     }
 
-    // 6. Render Projectiles
+    // 6. Render Visible Projectiles
     for (const pr of this.projectiles) {
+      if (!isWithinCameraViewport(pr.x, pr.y, ox, oy, this.viewW, this.viewH, 48)) {
+        continue;
+      }
       ctx.save();
       ctx.fillStyle = pr.glowColor + '55';
       ctx.beginPath();
@@ -2637,10 +2921,15 @@ export class StrangerThingsEngine {
       ctx.restore();
     }
 
-    // 7. Render Pooled Particles
-    for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
+    // 7. Render Pooled Particles (bounded by quality preset & viewport-culled)
+    const particleCap = Math.min(
+      PARTICLE_POOL_SIZE,
+      GRAPHICS_QUALITY_PRESETS[this.graphicsQuality].maxActiveParticles
+    );
+    for (let i = 0; i < particleCap; i++) {
       const pt = this.particles[i];
       if (!pt.active) continue;
+      if (!isWithinCameraViewport(pt.x, pt.y, ox, oy, this.viewW, this.viewH, 24)) continue;
       const alpha = pt.alpha * (1 - pt.life / pt.maxLife);
       ctx.globalAlpha = Math.max(0, alpha);
       ctx.fillStyle = pt.color;
@@ -2672,7 +2961,7 @@ export class StrangerThingsEngine {
     ctx.globalAlpha = 1;
     ctx.restore();
 
-    // 10. Upside Down Crimson Lightning Flash, Low-HP Vignette & Map Transition Fade
+    // 10. Upside Down Crimson Lightning Flash, Cached Low-HP Vignette & Map Transition Fade
     if (!this.reducedMotion && this.lightningAlpha > 0.01) {
       ctx.fillStyle = `rgba(225, 29, 72, ${this.lightningAlpha * 0.45})`;
       ctx.fillRect(0, 0, this.viewW, this.viewH);
@@ -2681,18 +2970,11 @@ export class StrangerThingsEngine {
     const hpRatio = this.player.hp / Math.max(1, this.player.maxHp);
     if (hpRatio < 0.32 || this.player.curseSlowTimer > 0) {
       const pulse = this.reducedMotion ? 0.24 : 0.25 + Math.sin(this.worldTime * 7) * 0.1;
-      const vg = ctx.createRadialGradient(
-        this.viewW / 2,
-        this.viewH / 2,
-        this.viewW * 0.25,
-        this.viewW / 2,
-        this.viewH / 2,
-        this.viewW * 0.72
-      );
-      vg.addColorStop(0, 'rgba(0,0,0,0)');
-      vg.addColorStop(1, `rgba(185, 28, 28, ${pulse})`);
-      ctx.fillStyle = vg;
-      ctx.fillRect(0, 0, this.viewW, this.viewH);
+      const vignette = this.getLowHpVignetteCanvas();
+      ctx.save();
+      ctx.globalAlpha = pulse;
+      ctx.drawImage(vignette, 0, 0);
+      ctx.restore();
     }
 
     if (this.mapFadeAlpha > 0.01) {
@@ -2726,13 +3008,15 @@ export class StrangerThingsEngine {
   }
 
   private renderObjectiveCompass(ctx: CanvasRenderingContext2D): void {
-    const guidance = computeObjectiveGuidance({
-      currentMap: this.map.id,
-      flags: this.save.flags,
-      solvedPuzzles: this.save.solvedPuzzles,
-      defeatedBosses: this.save.defeatedBosses,
-      collectedDocuments: this.save.collectedDocuments,
-    });
+    const guidance =
+      this.cachedObjectiveGuidance ||
+      (this.cachedObjectiveGuidance = computeObjectiveGuidance({
+        currentMap: this.map.id,
+        flags: this.save.flags,
+        solvedPuzzles: this.save.solvedPuzzles,
+        defeatedBosses: this.save.defeatedBosses,
+        collectedDocuments: this.save.collectedDocuments,
+      }));
     if (!guidance.targetWorldPos) return;
 
     const dx = guidance.targetWorldPos.x - this.player.x;
@@ -2839,7 +3123,8 @@ export class StrangerThingsEngine {
   private renderHazardZone(ctx: CanvasRenderingContext2D, h: HazardZone): void {
     ctx.save();
     if (h.warningTimer > 0) {
-      const progress = 1 - Math.min(1, h.warningTimer / 0.75);
+      const totalWarn = Math.max(0.1, h.initialWarning ?? 0.75);
+      const progress = 1 - Math.max(0, Math.min(1, h.warningTimer / totalWarn));
       // Outer danger boundary
       ctx.strokeStyle = h.color;
       ctx.lineWidth = 2.2;
@@ -2863,6 +3148,25 @@ export class StrangerThingsEngine {
       ctx.lineTo(h.x + 8, h.y);
       ctx.moveTo(h.x, h.y - 8);
       ctx.lineTo(h.x, h.y + 8);
+      ctx.stroke();
+    } else if (h.fromPlayer && h.kind === 'sonic_trap' && h.damage > 0) {
+      // Friendly Dustin electric area-denial field (visually distinct from enemy hazards)
+      const pulse = 0.55 + Math.sin(this.worldTime * 14) * 0.2;
+      ctx.fillStyle = `rgba(56, 189, 248, ${(0.18 * pulse).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(h.x, h.y, h.maxRadius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.arc(h.x, h.y, h.maxRadius, this.worldTime * 1.4, this.worldTime * 1.4 + Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = '#e0f2fe';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(h.x, h.y, h.maxRadius * (0.4 + ((this.worldTime * 2.2) % 0.55)), 0, Math.PI * 2);
       ctx.stroke();
     } else {
       ctx.fillStyle = h.color + '5c';

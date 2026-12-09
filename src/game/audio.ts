@@ -163,6 +163,48 @@ function createWarmSaturationCurve(amount = 14): Float32Array<ArrayBuffer> {
   return curve;
 }
 
+export const SFX_MIN_INTERVAL_SEC: Partial<Record<string, number>> = {
+  footstep: 0.24,
+  hit: 0.055,
+  enemy_die: 0.075,
+  pickup: 0.06,
+  telegraph: 0.22,
+  player_hurt: 0.14,
+  heal: 0.12,
+};
+
+export function shouldThrottleSfx(
+  kind: string,
+  nowSec: number,
+  lastPlayedSec: number | undefined
+): boolean {
+  const minInterval = SFX_MIN_INTERVAL_SEC[kind];
+  if (!minInterval || lastPlayedSec === undefined) return false;
+  return nowSec - lastPlayedSec < minInterval;
+}
+
+export interface AudioSchedulerState {
+  hasContext: boolean;
+  muted: boolean;
+  paused: boolean;
+  backgroundSuspended: boolean;
+  musicVolume: number;
+}
+
+/**
+ * Prevents background/paused/muted timer wakeups by stopping the 45ms lookahead
+ * interval whenever no music should be scheduled.
+ */
+export function shouldRunAudioScheduler(state: AudioSchedulerState): boolean {
+  return (
+    state.hasContext &&
+    !state.muted &&
+    !state.paused &&
+    !state.backgroundSuspended &&
+    state.musicVolume > 0.005
+  );
+}
+
 class SynthAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -183,7 +225,7 @@ class SynthAudioEngine {
   private backgroundSuspended = false;
   private musicVolume = 0.75;
   private sfxVolume = 0.85;
-  private lastFootstepAt = 0;
+  private lastSfxAt = new Map<string, number>();
   private mood: MusicMood = 'hawkins';
   private stepIndex = 0;
   private nextNoteTime = 0;
@@ -276,7 +318,6 @@ class SynthAudioEngine {
 
       this.noiseBuffer = createNoiseBuffer(ctx, 2.4);
       this.startAmbientBeds();
-      this.startScheduler();
     }
 
     if (this.ctx && this.ctx.state === 'suspended' && !this.backgroundSuspended) {
@@ -287,6 +328,7 @@ class SynthAudioEngine {
       });
     }
     this.syncGainTargets();
+    this.syncSchedulerState();
   }
 
   private syncGainTargets(): void {
@@ -322,11 +364,13 @@ class SynthAudioEngine {
     this.sfxVolume = Math.max(0, Math.min(1, settings.sfxVolume));
     this.muted = settings.muted;
     this.syncGainTargets();
+    this.syncSchedulerState();
   }
 
   public setMusicVolume(volume: number): void {
     this.musicVolume = Math.max(0, Math.min(1, volume));
     this.syncGainTargets();
+    this.syncSchedulerState();
   }
 
   public setSfxVolume(volume: number): void {
@@ -337,6 +381,7 @@ class SynthAudioEngine {
   public setMuted(mute: boolean): void {
     this.muted = mute;
     this.syncGainTargets();
+    this.syncSchedulerState();
   }
 
   public isMuted(): boolean {
@@ -346,11 +391,13 @@ class SynthAudioEngine {
   public setPaused(paused: boolean): void {
     this.paused = paused;
     this.syncGainTargets();
+    this.syncSchedulerState();
   }
 
   public setBackgroundSuspended(suspended: boolean): void {
     this.backgroundSuspended = suspended;
     this.syncGainTargets();
+    this.syncSchedulerState();
     if (!this.ctx) return;
     if (suspended && this.ctx.state === 'running') {
       this.ctx.suspend().catch(() => {
@@ -419,20 +466,54 @@ class SynthAudioEngine {
     this.droneGain = dGain;
   }
 
+  private syncSchedulerState(): void {
+    const active = shouldRunAudioScheduler({
+      hasContext: Boolean(this.ctx),
+      muted: this.muted,
+      paused: this.paused,
+      backgroundSuspended: this.backgroundSuspended,
+      musicVolume: this.musicVolume,
+    });
+    if (active) {
+      this.startScheduler();
+    } else {
+      this.stopScheduler();
+    }
+  }
+
+  private stopScheduler(): void {
+    if (this.schedulerId !== null) {
+      window.clearInterval(this.schedulerId);
+      this.schedulerId = null;
+    }
+  }
+
   private startScheduler(): void {
     if (this.schedulerId !== null || !this.ctx) return;
     this.nextNoteTime = this.ctx.currentTime + 0.06;
 
-    // Sample-accurate lookahead scheduler (runs every 45ms, schedules 160ms ahead)
+    // Sample-accurate lookahead scheduler (runs every 45ms only while music is active)
     this.schedulerId = window.setInterval(() => {
       if (!this.ctx || this.ctx.state !== 'running') return;
-      if (this.muted || this.paused || this.backgroundSuspended || this.musicVolume <= 0.005) {
-        this.nextNoteTime = this.ctx.currentTime + 0.06;
+      if (
+        !shouldRunAudioScheduler({
+          hasContext: true,
+          muted: this.muted,
+          paused: this.paused,
+          backgroundSuspended: this.backgroundSuspended,
+          musicVolume: this.musicVolume,
+        })
+      ) {
+        this.stopScheduler();
         return;
       }
 
       const score = MOOD_SCORES[this.mood];
       const stepDur = 60 / score.bpm / 2; // Crisp 8th-note grid
+
+      if (this.nextNoteTime < this.ctx.currentTime - 0.15) {
+        this.nextNoteTime = this.ctx.currentTime + 0.05;
+      }
 
       while (this.nextNoteTime < this.ctx.currentTime + 0.16) {
         this.scheduleStep(this.stepIndex, this.nextNoteTime, stepDur);
@@ -737,6 +818,7 @@ class SynthAudioEngine {
       | 'player_hurt'
       | 'enemy_die'
       | 'pickup'
+      | 'heal'
       | 'clock_chime'
       | 'puzzle_ok'
       | 'puzzle_fail'
@@ -749,7 +831,7 @@ class SynthAudioEngine {
       | 'interact'
       | 'menu_select'
   ): void {
-    const allowWhilePaused = kind === 'menu_select' || kind === 'interact';
+    const allowWhilePaused = kind === 'menu_select' || kind === 'interact' || kind === 'heal';
     if (
       !this.ctx ||
       !this.sfxGain ||
@@ -764,11 +846,13 @@ class SynthAudioEngine {
 
     const ctx = this.ctx;
     const now = ctx.currentTime;
+    if (shouldThrottleSfx(kind, now, this.lastSfxAt.get(kind))) {
+      return;
+    }
+    this.lastSfxAt.set(kind, now);
     const jitter = 0.93 + Math.random() * 0.14;
 
     if (kind === 'footstep') {
-      if (now - this.lastFootstepAt < 0.24) return;
-      this.lastFootstepAt = now;
       // Subtle grounded 1980s foley footstep (soft low thump + brief surface grit)
       this.playFilteredNoise(now, 0.045, 760 * jitter, 220, 0.065, 'bandpass');
       const o = ctx.createOscillator();
@@ -987,6 +1071,21 @@ class SynthAudioEngine {
         o.start(now);
         o.stop(now + p.dur + 0.05);
       }
+    } else if (kind === 'heal') {
+      // Warm 1980s restorative arpeggio chime (C5 -> E5 -> G5)
+      [523.25, 659.25, 783.99].forEach((freq, idx) => {
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.type = 'triangle';
+        o.frequency.setValueAtTime(freq, now + idx * 0.065);
+        g.gain.setValueAtTime(0.001, now + idx * 0.065);
+        g.gain.linearRampToValueAtTime(0.14, now + idx * 0.065 + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0008, now + idx * 0.065 + 0.28);
+        o.connect(g);
+        g.connect(this.sfxGain!);
+        o.start(now + idx * 0.065);
+        o.stop(now + idx * 0.065 + 0.3);
+      });
     } else if (
       kind === 'pickup' ||
       kind === 'puzzle_ok' ||

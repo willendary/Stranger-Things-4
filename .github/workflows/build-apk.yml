@@ -9,8 +9,21 @@ on:
       - 'v*.*.*'
   workflow_dispatch:
     inputs:
+      distribution_channel:
+        description: 'Canal de distribuição (direct = APK com auto-updater; play = AAB sem REQUEST_INSTALL_PACKAGES)'
+        type: choice
+        required: false
+        default: direct
+        options:
+          - direct
+          - play
+      require_signed_release:
+        description: 'Falhar se os Secrets de assinatura Release não estiverem configurados'
+        type: boolean
+        required: false
+        default: false
       publish_release:
-        description: 'Publicar pacote na aba GitHub Releases'
+        description: 'Publicar pacote na aba GitHub Releases (apenas canal direct)'
         type: boolean
         required: false
         default: true
@@ -34,6 +47,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v4
@@ -49,10 +64,17 @@ jobs:
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Compute monotonic release version
+      - name: Compute monotonic release version and channel
         id: version
         shell: bash
+        env:
+          INPUT_CHANNEL: ${{ inputs.distribution_channel }}
         run: |
+          CHANNEL="${INPUT_CHANNEL:-direct}"
+          if [ "$CHANNEL" != "direct" ] && [ "$CHANNEL" != "play" ]; then
+            echo "::error::Canal inválido: ${CHANNEL}" >&2
+            exit 1
+          fi
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             APP_VERSION="${GITHUB_REF_NAME#v}"
             TAG_NAME="${GITHUB_REF_NAME}"
@@ -63,10 +85,17 @@ jobs:
           fi
           # Monotonic versionCode across both branch and tag builds to avoid Android downgrade errors
           VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))
+          if [ "$CHANNEL" = "play" ]; then
+            ENABLE_UPDATER="false"
+          else
+            ENABLE_UPDATER="true"
+          fi
+          echo "channel=${CHANNEL}" >> "$GITHUB_OUTPUT"
+          echo "enable_self_updater=${ENABLE_UPDATER}" >> "$GITHUB_OUTPUT"
           echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
-          echo "Building version ${APP_VERSION} (versionCode ${VERSION_CODE}, tag ${TAG_NAME})"
+          echo "Building [${CHANNEL}] version ${APP_VERSION} (versionCode ${VERSION_CODE}, tag ${TAG_NAME})"
 
       - name: Install dependencies
         shell: bash
@@ -82,18 +111,20 @@ jobs:
           npm test
           npm run lint
 
-      - name: Build web assets with auto-updater metadata
+      - name: Build web assets with release metadata
         env:
           VITE_APP_VERSION: ${{ steps.version.outputs.app_version }}
           VITE_GITHUB_REPO: ${{ github.repository }}
+          VITE_ENABLE_SELF_UPDATER: ${{ steps.version.outputs.enable_self_updater }}
         run: |
           npm run build
           test -f dist/index.html
 
-      - name: Generate Capacitor Android project and native auto-updater
+      - name: Generate Capacitor Android project and release configuration
         env:
           APP_VERSION: ${{ steps.version.outputs.app_version }}
           ANDROID_VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          ANDROID_DISTRIBUTION_CHANNEL: ${{ steps.version.outputs.channel }}
         run: |
           rm -rf android
           npx cap add android
@@ -108,7 +139,13 @@ jobs:
           KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          REQUIRE_SIGNED: ${{ inputs.require_signed_release }}
         run: |
+          IS_STRICT="false"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]] || [ "${REQUIRE_SIGNED}" = "true" ]; then
+            IS_STRICT="true"
+          fi
+
           if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
             KS_DIR="${RUNNER_TEMP}/android-signing"
             mkdir -p "$KS_DIR"
@@ -127,6 +164,10 @@ jobs:
             echo "build_mode=release" >> "$GITHUB_OUTPUT"
             echo "Configured signed Release APK & AAB build using repository secrets."
           else
+            if [ "$IS_STRICT" = "true" ]; then
+              echo "::error::Build Release assinado é obrigatório em tags v*.*.* ou com require_signed_release=true. Cadastre os 4 Secrets de assinatura (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD)." >&2
+              exit 1
+            fi
             echo "build_mode=debug" >> "$GITHUB_OUTPUT"
             echo "::warning::Signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) not fully configured. Building standard Debug APK/AAB for testing (no hardcoded credentials)."
           fi
@@ -142,17 +183,22 @@ jobs:
         working-directory: android
         env:
           BUILD_MODE: ${{ steps.signing.outputs.build_mode }}
+          CHANNEL: ${{ steps.version.outputs.channel }}
           INPUT_BUILD_AAB: ${{ inputs.build_aab }}
         run: |
           chmod +x ./gradlew
+          NEED_AAB="true"
+          if [ "$CHANNEL" != "play" ] && [ "${INPUT_BUILD_AAB:-true}" = "false" ]; then
+            NEED_AAB="false"
+          fi
           if [ "$BUILD_MODE" = "release" ]; then
-            if [ "${INPUT_BUILD_AAB:-true}" != "false" ]; then
+            if [ "$NEED_AAB" = "true" ]; then
               ./gradlew assembleRelease bundleRelease --no-daemon
             else
               ./gradlew assembleRelease --no-daemon
             fi
           else
-            if [ "${INPUT_BUILD_AAB:-true}" != "false" ]; then
+            if [ "$NEED_AAB" = "true" ]; then
               ./gradlew assembleDebug bundleDebug --no-daemon
             else
               ./gradlew assembleDebug --no-daemon
@@ -164,20 +210,30 @@ jobs:
         env:
           APP_VERSION: ${{ steps.version.outputs.app_version }}
           BUILD_MODE: ${{ steps.signing.outputs.build_mode }}
+          CHANNEL: ${{ steps.version.outputs.channel }}
           INPUT_BUILD_AAB: ${{ inputs.build_aab }}
         run: |
-          rm -rf release
-          mkdir -p release
+          rm -rf release mapping-out
+          mkdir -p release mapping-out
+          SUFFIX=""
+          if [ "$CHANNEL" = "play" ]; then
+            SUFFIX="-play"
+          fi
+
           if [ "$BUILD_MODE" = "release" ]; then
             APK_SOURCE="android/app/build/outputs/apk/release/app-release.apk"
-            APK_TARGET="release/stranger-things-upside-down-v${APP_VERSION}.apk"
+            APK_TARGET="release/stranger-things-upside-down-v${APP_VERSION}${SUFFIX}.apk"
             AAB_SOURCE="android/app/build/outputs/bundle/release/app-release.aab"
-            AAB_TARGET="release/stranger-things-upside-down-v${APP_VERSION}.aab"
+            AAB_TARGET="release/stranger-things-upside-down-v${APP_VERSION}${SUFFIX}.aab"
+            MAPPING_SOURCE="android/app/build/outputs/mapping/release/mapping.txt"
+            if [ -s "$MAPPING_SOURCE" ]; then
+              cp "$MAPPING_SOURCE" "mapping-out/mapping-v${APP_VERSION}${SUFFIX}.txt"
+            fi
           else
             APK_SOURCE="android/app/build/outputs/apk/debug/app-debug.apk"
-            APK_TARGET="release/stranger-things-upside-down-v${APP_VERSION}-debug.apk"
+            APK_TARGET="release/stranger-things-upside-down-v${APP_VERSION}${SUFFIX}-debug.apk"
             AAB_SOURCE="android/app/build/outputs/bundle/debug/app-debug.aab"
-            AAB_TARGET="release/stranger-things-upside-down-v${APP_VERSION}-debug.aab"
+            AAB_TARGET="release/stranger-things-upside-down-v${APP_VERSION}${SUFFIX}-debug.aab"
           fi
 
           if [ ! -s "$APK_SOURCE" ]; then
@@ -186,7 +242,7 @@ jobs:
           fi
           cp "$APK_SOURCE" "$APK_TARGET"
 
-          if [ "${INPUT_BUILD_AAB:-true}" != "false" ]; then
+          if [ "$CHANNEL" = "play" ] || [ "${INPUT_BUILD_AAB:-true}" != "false" ]; then
             if [ ! -s "$AAB_SOURCE" ]; then
               echo "Expected non-empty AAB not found at ${AAB_SOURCE}" >&2
               exit 1
@@ -201,23 +257,75 @@ jobs:
           ls -lh release
           cat release/SHA256SUMS.txt
 
+      - name: Verify APK and AAB signatures and manifest metadata
+        shell: bash
+        env:
+          APP_VERSION: ${{ steps.version.outputs.app_version }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          BUILD_MODE: ${{ steps.signing.outputs.build_mode }}
+          CHANNEL: ${{ steps.version.outputs.channel }}
+        run: |
+          APK_FILE=$(ls release/*.apk | head -n 1)
+          AAB_FILE=$(ls release/*.aab 2>/dev/null | head -n 1 || true)
+          BUILD_TOOLS_DIR=$(ls -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/* 2>/dev/null | sort -V | tail -n 1 || true)
+
+          if [ -n "$BUILD_TOOLS_DIR" ] && [ -x "$BUILD_TOOLS_DIR/aapt2" ]; then
+            BADGING=$("$BUILD_TOOLS_DIR/aapt2" dump badging "$APK_FILE")
+            echo "$BADGING" | grep -F "name='com.hawkins.strangerthings.upsidedown'"
+            echo "$BADGING" | grep -F "versionCode='${VERSION_CODE}'"
+            echo "$BADGING" | grep -F "versionName='${APP_VERSION}'"
+            if [ "$CHANNEL" = "play" ]; then
+              if echo "$BADGING" | grep -q "REQUEST_INSTALL_PACKAGES"; then
+                echo "::error::Canal play não pode declarar REQUEST_INSTALL_PACKAGES!" >&2
+                exit 1
+              fi
+            fi
+          fi
+
+          if [ "$BUILD_MODE" = "release" ]; then
+            if [ -n "$BUILD_TOOLS_DIR" ] && [ -x "$BUILD_TOOLS_DIR/apksigner" ]; then
+              "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$APK_FILE"
+            else
+              echo "::error::apksigner não encontrado no Android SDK para validar assinatura Release." >&2
+              exit 1
+            fi
+            if [ -n "$AAB_FILE" ]; then
+              jarsigner -verify -strict "$AAB_FILE"
+            fi
+          fi
+
+      - name: Clean up temporary release keystore
+        if: always()
+        shell: bash
+        run: |
+          rm -rf "${RUNNER_TEMP}/android-signing"
+
       - name: Upload Android build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: stranger-things-upside-down-v${{ steps.version.outputs.app_version }}-${{ steps.signing.outputs.build_mode }}
+          name: stranger-things-upside-down-v${{ steps.version.outputs.app_version }}-${{ steps.version.outputs.channel }}-${{ steps.signing.outputs.build_mode }}
           path: release/*
           retention-days: 30
 
-      - name: Publish GitHub Release (enables automatic in-APK updates)
-        if: github.event_name != 'workflow_dispatch' || inputs.publish_release == true
+      - name: Upload R8 ProGuard mapping file (release only, private CI artifact)
+        if: steps.signing.outputs.build_mode == 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: r8-mapping-v${{ steps.version.outputs.app_version }}-${{ steps.version.outputs.channel }}
+          path: mapping-out/*
+          if-no-files-found: ignore
+          retention-days: 90
+
+      - name: Publish GitHub Release (direct channel only, enables automatic in-APK updates)
+        if: steps.version.outputs.channel == 'direct' && (github.event_name != 'workflow_dispatch' || inputs.publish_release == true)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag_name }}
           name: Stranger Things — The Upside Down ${{ steps.version.outputs.tag_name }}
           body: |
-            Build Android **${{ steps.signing.outputs.build_mode }}** gerado automaticamente pelo GitHub Actions.
+            Build Android **${{ steps.signing.outputs.build_mode }}** (`${{ steps.version.outputs.channel }}`) gerado automaticamente pelo GitHub Actions.
             - Versão: `v${{ steps.version.outputs.app_version }}` (`versionCode ${{ steps.version.outputs.version_code }}`)
-            - Pacotes incluídos: `.apk` (instalação direta / atualização no app), `.aab` (Google Play) e `SHA256SUMS.txt`.
+            - Pacotes incluídos: `.apk` (instalação direta / atualização no app), `.aab` e `SHA256SUMS.txt`.
           generate_release_notes: true
           make_latest: true
           files: |

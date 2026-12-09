@@ -4,9 +4,12 @@ import { GAME_MAPS } from './maps';
 import type { MapId } from './types';
 import {
   BIOME_PALETTES,
+  computeEffectiveCanvasDimensions,
   GRAPHICS_QUALITY_PRESETS,
+  isWithinCameraViewport,
   normalizeGraphicsQuality,
   PIXEL_BIBLE,
+  shouldKeepGameLoopAlive,
 } from './visualBible';
 
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
@@ -89,3 +92,98 @@ test('normalizeGraphicsQuality falls back safely to high for unknown or missing 
   assert.equal(normalizeGraphicsQuality(undefined), 'high');
   assert.equal(normalizeGraphicsQuality('ultra'), 'high');
 });
+
+test('shouldKeepGameLoopAlive halts idle RAF on hidden tab, paused state, and opaque Title Screen', () => {
+  // Active gameplay runs continuously
+  assert.equal(
+    shouldKeepGameLoopAlive({
+      running: true,
+      documentHidden: false,
+      titleOnlyMode: false,
+      paused: false,
+      needsPausedRender: false,
+    }),
+    true
+  );
+
+  // Backgrounded tab stops RAF immediately even during active gameplay
+  assert.equal(
+    shouldKeepGameLoopAlive({
+      running: true,
+      documentHidden: true,
+      titleOnlyMode: false,
+      paused: false,
+      needsPausedRender: true,
+    }),
+    false
+  );
+
+  // Opaque Title Screen stops RAF after initial clear (0 idle frames/sec)
+  assert.equal(
+    shouldKeepGameLoopAlive({
+      running: true,
+      documentHidden: false,
+      titleOnlyMode: true,
+      paused: false,
+      needsPausedRender: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldKeepGameLoopAlive({
+      running: true,
+      documentHidden: false,
+      titleOnlyMode: true,
+      paused: false,
+      needsPausedRender: true,
+    }),
+    true
+  );
+
+  // Paused gameplay stops after 1 static redraw
+  assert.equal(
+    shouldKeepGameLoopAlive({
+      running: true,
+      documentHidden: false,
+      titleOnlyMode: false,
+      paused: true,
+      needsPausedRender: false,
+    }),
+    false
+  );
+});
+
+test('isWithinCameraViewport culls off-screen entities accurately with safety margin', () => {
+  assert.equal(isWithinCameraViewport(500, 300, 0, 0, 844, 390, 96), true);
+  assert.equal(isWithinCameraViewport(-90, 200, 0, 0, 844, 390, 96), true);
+  assert.equal(isWithinCameraViewport(-120, 200, 0, 0, 844, 390, 96), false);
+  assert.equal(isWithinCameraViewport(1100, 200, 0, 0, 844, 390, 96), false);
+  assert.equal(isWithinCameraViewport(400, 600, 0, 0, 844, 390, 96), false);
+});
+
+test('computeEffectiveCanvasDimensions enforces safe viewport floors and low-preset lightmap scaling', () => {
+  const highDims = computeEffectiveCanvasDimensions(
+    1440,
+    900,
+    GRAPHICS_QUALITY_PRESETS.high.lightmapScaleDivisor
+  );
+  const lowDims = computeEffectiveCanvasDimensions(
+    1440,
+    900,
+    GRAPHICS_QUALITY_PRESETS.low.lightmapScaleDivisor
+  );
+
+  assert.equal(highDims.viewW, 1440);
+  assert.equal(highDims.viewH, 900);
+  assert.equal(lowDims.viewW, 1440);
+  assert.equal(lowDims.viewH, 900);
+  // Low quality renders <= 50% of High quality lightmap pixels
+  assert.ok(lowDims.lightW * lowDims.lightH <= (highDims.lightW * highDims.lightH) / 2);
+
+  // Handles tiny or invalid dimensions safely
+  const clamped = computeEffectiveCanvasDimensions(Number.NaN, 100, 0);
+  assert.equal(clamped.viewW, 320);
+  assert.equal(clamped.viewH, 240);
+  assert.ok(clamped.lightW >= 96 && clamped.lightH >= 72);
+});
+

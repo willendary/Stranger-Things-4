@@ -3,9 +3,12 @@ import { DialogueModal, DocumentModal, PuzzleModal } from './components/Dialogue
 import { GameHud } from './components/GameHud';
 import {
   CharacterModal,
+  CreditsModal,
   GameOverModal,
   InventoryModal,
+  OptionsModal,
   PauseModal,
+  PrivacyModal,
   WorldMapModal,
 } from './components/RpgModals';
 import { TitleScreen } from './components/TitleScreen';
@@ -22,17 +25,20 @@ import { type HudSnapshot, StrangerThingsEngine } from './game/engine';
 import { GAME_MAPS } from './game/maps';
 import {
   addItemToInventory,
+  canConsumeItemEffectively,
+  clearAllLocalGameData,
   computeCharacterStats,
   consumeInventoryItem,
   createNewSaveData,
   parseSaveData,
-  SAVE_BACKUP_STORAGE_KEY,
-  SAVE_STORAGE_KEY,
+  readStoredSaveWithRecovery,
   selectBestQuickHealItem,
   serializeSaveData,
+  switchActiveCharacterPreservingVitality,
+  type StoredSaveLoadResult,
   unlockSkillNode,
 } from './game/rules';
-import { DIALOGUES } from './game/story';
+import { computeCampaignChapter, DIALOGUES } from './game/story';
 import type {
   CharacterId,
   GameScreenState,
@@ -42,6 +48,7 @@ import type {
   SaveGameData,
 } from './game/types';
 import {
+  DEFAULT_USER_PREFERENCES,
   describeSoundCue,
   getSystemPrefersReducedMotion,
   loadUserPreferences,
@@ -67,42 +74,8 @@ type ActiveOverlay =
   | { type: 'inventory' }
   | { type: 'worldmap' };
 
-interface StoredSaveLoadResult {
-  save: SaveGameData | null;
-  recoveredFromCorruption: boolean;
-}
-
-function loadStoredSaveWithRecovery(): StoredSaveLoadResult {
-  try {
-    const raw = localStorage.getItem(SAVE_STORAGE_KEY);
-    if (!raw) return { save: null, recoveredFromCorruption: false };
-    const parsed = parseSaveData(raw);
-    if (parsed) {
-      return { save: parsed, recoveredFromCorruption: false };
-    }
-    // Preserve corrupted payload as backup before clearing the broken primary slot
-    try {
-      localStorage.setItem(SAVE_BACKUP_STORAGE_KEY, raw);
-      localStorage.removeItem(SAVE_STORAGE_KEY);
-    } catch (backupErr) {
-      if (import.meta.env.DEV) {
-        console.warn('[save] Não foi possível salvar backup do save corrompido:', backupErr);
-      }
-    }
-    if (import.meta.env.DEV) {
-      console.warn('[save] Save corrompido detectado no armazenamento local; backup preservado.');
-    }
-    return { save: null, recoveredFromCorruption: true };
-  } catch (err) {
-    if (import.meta.env.DEV) {
-      console.warn('[save] Armazenamento local indisponível ao carregar save:', err);
-    }
-    return { save: null, recoveredFromCorruption: false };
-  }
-}
-
 export default function App() {
-  const initialLoad = useRef<StoredSaveLoadResult>(loadStoredSaveWithRecovery());
+  const initialLoad = useRef<StoredSaveLoadResult>(readStoredSaveWithRecovery());
   const initialStored = initialLoad.current.save;
   const autostart =
     typeof window !== 'undefined' &&
@@ -130,6 +103,8 @@ export default function App() {
     loadGraphicsQualityPreference()
   );
   const [runSummary, setRunSummary] = useState<RunSummarySnapshot | null>(null);
+  const [titleModal, setTitleModal] = useState<'options' | 'credits' | 'privacy' | null>(null);
+  const [pauseSubModal, setPauseSubModal] = useState<'credits' | 'privacy' | null>(null);
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
   const [showUpdateModal, setShowUpdateModal] = useState<boolean>(false);
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
@@ -249,8 +224,16 @@ export default function App() {
     };
   }, []);
 
-  // Notify player if a corrupted local save had to be quarantined on startup
+  // Notify player if a corrupted local save was restored from rolling backup or quarantined on startup
   useEffect(() => {
+    if (initialLoad.current.restoredFromBackup) {
+      setNotice({
+        text: 'Save principal estava corrompido — último backup válido restaurado automaticamente.',
+        tone: 'warning',
+      });
+      const timer = window.setTimeout(() => setNotice(null), 5500);
+      return () => window.clearTimeout(timer);
+    }
     if (initialLoad.current.recoveredFromCorruption) {
       setNotice({
         text: 'Save anterior corrompido detectado — backup preservado com segurança.',
@@ -291,6 +274,17 @@ export default function App() {
     }, 3600);
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+      }
+      if (soundCueTimerRef.current !== null) {
+        window.clearTimeout(soundCueTimerRef.current);
+      }
+    };
+  }, []);
+
   // Mount Canvas & Simulation Engine ONCE (decoupled from React HUD re-renders)
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -324,6 +318,16 @@ export default function App() {
       },
       onPauseRequest: () => {
         if (overlayRef.current) {
+          if (overlayRef.current.type === 'dialogue') {
+            if (screenStateRef.current === 'playing') {
+              engine.setPaused(true);
+              setScreenState('paused');
+            } else if (screenStateRef.current === 'paused') {
+              synthAudio.unlock();
+              setScreenState('playing');
+            }
+            return;
+          }
           setOverlay(null);
           engine.setPaused(false);
           return;
@@ -413,21 +417,35 @@ export default function App() {
     setScreenState('playing');
     const engine = engineRef.current;
     if (engine) {
-      engine.setTitleMode(false);
       engine.applySave(nextSave, reloadMap);
+      engine.setTitleMode(false);
       engine.setPaused(false);
       engine.persistAutoSave();
     }
   }, []);
 
-  const handleStartNew = useCallback(() => {
-    const fresh = createNewSaveData(selectedTitleChar);
-    enterPlaying(fresh, true);
-    showNotice('Capítulo 1 iniciado — Fale com Robin Buckley na Praça de Hawkins.', 'info');
-  }, [enterPlaying, selectedTitleChar, showNotice]);
+  const handleStartNew = useCallback(
+    (charOverride?: CharacterId) => {
+      const prevSnap = engineRef.current?.getSaveSnapshot() || saveData;
+      const preservedBestScore = Math.max(prevSnap.stats.bestScore, prevSnap.stats.score);
+      const fresh = createNewSaveData(charOverride || selectedTitleChar);
+      fresh.stats.bestScore = preservedBestScore;
+      enterPlaying(fresh, true);
+      showNotice('Capítulo 1 iniciado — Fale com Robin Buckley na Praça de Hawkins.', 'info');
+    },
+    [enterPlaying, saveData, selectedTitleChar, showNotice]
+  );
 
   const handleContinue = useCallback(() => {
-    const result = loadStoredSaveWithRecovery();
+    const result = readStoredSaveWithRecovery();
+    if (result.restoredFromBackup && result.save) {
+      enterPlaying(result.save, true);
+      showNotice(
+        `Save principal corrompido — backup restaurado em ${GAME_MAPS[result.save.currentMap].name}.`,
+        'warning'
+      );
+      return;
+    }
     if (result.recoveredFromCorruption) {
       const fresh = createNewSaveData(selectedTitleChar);
       setHasSavedGame(false);
@@ -485,7 +503,13 @@ export default function App() {
           flags: nextFlags,
           inventory: nextInv,
           collectedDocuments: nextDocs,
-          chapter: Math.max(snap.chapter, seq.advanceChapter || snap.chapter),
+          chapter: computeCampaignChapter(
+            nextFlags,
+            snap.solvedPuzzles,
+            snap.defeatedBosses,
+            nextDocs,
+            Math.max(snap.chapter, seq.advanceChapter || snap.chapter)
+          ),
         };
         setSaveData(nextSave);
         engine.applySave(nextSave, false);
@@ -543,12 +567,20 @@ export default function App() {
         msg = 'Terminal NINA desbloqueado (+190 XP)! O elevador para os Túneis Subterrâneos abriu!';
       }
 
+      const syncedChapter = computeCampaignChapter(
+        nextFlags,
+        nextSolved,
+        snap.defeatedBosses,
+        snap.collectedDocuments,
+        nextChapter
+      );
+
       const nextSave: SaveGameData = {
         ...snap,
         solvedPuzzles: nextSolved,
         flags: nextFlags,
         inventory: nextInv,
-        chapter: nextChapter,
+        chapter: syncedChapter,
         stats: {
           ...snap.stats,
           score: snap.stats.score + (alreadySolved ? 0 : 450),
@@ -574,13 +606,7 @@ export default function App() {
       const engine = engineRef.current;
       if (!engine) return;
       const snap = engine.getSaveSnapshot();
-      const stats = computeCharacterStats(charId, snap.characterProgress[charId], snap.inventory);
-      const nextSave: SaveGameData = {
-        ...snap,
-        activeCharacter: charId,
-        playerHp: stats.maxHp,
-        playerEnergy: stats.maxEnergy,
-      };
+      const nextSave = switchActiveCharacterPreservingVitality(snap, charId);
       setSaveData(nextSave);
       engine.applySave(nextSave, false);
       engine.persistAutoSave();
@@ -621,6 +647,21 @@ export default function App() {
         snap.characterProgress[snap.activeCharacter],
         snap.inventory
       );
+      const targetItem = snap.inventory.find((i) => i.id === itemId);
+      if (
+        !targetItem ||
+        !canConsumeItemEffectively(
+          targetItem,
+          snap.playerHp,
+          stats.maxHp,
+          snap.playerEnergy,
+          stats.maxEnergy,
+          Boolean(hud?.curseActive)
+        )
+      ) {
+        showNotice('Vida e Energia já estão no máximo para este suprimento.', 'info');
+        return;
+      }
       const res = consumeInventoryItem(
         snap.inventory,
         itemId,
@@ -639,10 +680,16 @@ export default function App() {
       };
       setSaveData(nextSave);
       engine.applySave(nextSave, false);
-      engine.healAndClearCurse(res.hp, res.energy, res.clearsCurse);
-      showNotice('Suprimento utilizado!', 'success');
+      engine.healAndClearCurse(
+        res.hp,
+        res.energy,
+        res.clearsCurse,
+        res.hp - snap.playerHp,
+        res.energy - snap.playerEnergy
+      );
+      showNotice(`Usado: ${targetItem.name}`, 'success');
     },
-    [showNotice]
+    [hud?.curseActive, showNotice]
   );
 
   const handleQuickHeal = useCallback(() => {
@@ -691,7 +738,13 @@ export default function App() {
     };
     setSaveData(nextSave);
     engine.applySave(nextSave, false);
-    engine.healAndClearCurse(res.hp, res.energy, res.clearsCurse);
+    engine.healAndClearCurse(
+      res.hp,
+      res.energy,
+      res.clearsCurse,
+      res.hp - snap.playerHp,
+      res.energy - snap.playerEnergy
+    );
     showNotice(`Usado: ${chosen.name}`, 'success');
   }, [hud?.curseActive, showNotice]);
 
@@ -761,7 +814,8 @@ export default function App() {
 
   const handleRetryAfterGameOver = useCallback(() => {
     if (runSummary?.outcome === 'victory') {
-      handleStartNew();
+      const activeChar = engineRef.current?.getSaveSnapshot().activeCharacter || saveData.activeCharacter;
+      handleStartNew(activeChar);
       return;
     }
     const snap = engineRef.current?.getSaveSnapshot() || saveData;
@@ -785,9 +839,42 @@ export default function App() {
   const handleReturnTitle = useCallback(() => {
     setOverlay(null);
     setRunSummary(null);
+    setPauseSubModal(null);
+    setTitleModal(null);
     setScreenState('title');
     engineRef.current?.setTitleMode(true);
   }, []);
+
+  const handleEraseLocalData = useCallback(() => {
+    clearAllLocalGameData();
+    const fresh = createNewSaveData('eleven');
+    setSelectedTitleChar('eleven');
+    setSaveData(fresh);
+    setHasSavedGame(false);
+    setUserPrefs({ ...DEFAULT_USER_PREFERENCES });
+    setGraphicsQuality('high');
+    setSoundCue(null);
+    setOverlay(null);
+    setRunSummary(null);
+    setPauseSubModal(null);
+    setTitleModal(null);
+    setScreenState('title');
+    if (engineRef.current) {
+      engineRef.current.setGraphicsQuality('high');
+      engineRef.current.applySave(fresh, true);
+      engineRef.current.setTitleMode(true);
+    }
+    showNotice('Todos os dados locais (save, backups e preferências) foram apagados.', 'success');
+  }, [showNotice]);
+
+  const handleCycleDialogueSpeed = useCallback(() => {
+    const order: Array<UserPreferences['dialogueSpeed']> = ['normal', 'fast', 'instant'];
+    const idx = order.indexOf(userPrefs.dialogueSpeed);
+    const next = order[(idx + 1) % order.length];
+    synthAudio.unlock();
+    synthAudio.playSfx('menu_select');
+    updatePreferences({ dialogueSpeed: next });
+  }, [updatePreferences, userPrefs.dialogueSpeed]);
 
   const handleToggleGraphicsQuality = useCallback(() => {
     setGraphicsQuality((prev) => {
@@ -839,8 +926,61 @@ export default function App() {
           selectedChar={selectedTitleChar}
           onSelectChar={setSelectedTitleChar}
           hasSavedGame={hasSavedGame}
-          onStartNew={handleStartNew}
-          onContinue={handleContinue}
+          appVersion={appVersion}
+          modalOpen={titleModal !== null}
+          onStartNew={() => {
+            setTitleModal(null);
+            handleStartNew(selectedTitleChar);
+          }}
+          onContinue={() => {
+            setTitleModal(null);
+            handleContinue();
+          }}
+          onOpenOptions={() => setTitleModal('options')}
+          onOpenCredits={() => setTitleModal('credits')}
+          onOpenPrivacy={() => setTitleModal('privacy')}
+        />
+      )}
+
+      {/* Title Screen Options, Credits & Privacy Modals */}
+      {screenState === 'title' && titleModal === 'options' && (
+        <OptionsModal
+          appVersion={appVersion}
+          graphicsQuality={graphicsQuality}
+          preferences={userPrefs}
+          effectiveReducedMotion={effectiveReducedMotion}
+          onUpdatePreferences={(patch) => {
+            synthAudio.unlock();
+            updatePreferences(patch);
+            if (patch.muted === undefined || !patch.muted) {
+              synthAudio.playSfx('menu_select');
+            }
+          }}
+          onToggleGraphicsQuality={handleToggleGraphicsQuality}
+          onClose={() => {
+            synthAudio.playSfx('menu_select');
+            setTitleModal(null);
+          }}
+        />
+      )}
+      {screenState === 'title' && titleModal === 'credits' && (
+        <CreditsModal
+          appVersion={appVersion}
+          onClose={() => {
+            synthAudio.playSfx('menu_select');
+            setTitleModal(null);
+          }}
+        />
+      )}
+      {screenState === 'title' && titleModal === 'privacy' && (
+        <PrivacyModal
+          appVersion={appVersion}
+          hasSavedGame={hasSavedGame}
+          onEraseLocalData={handleEraseLocalData}
+          onClose={() => {
+            synthAudio.playSfx('menu_select');
+            setTitleModal(null);
+          }}
         />
       )}
 
@@ -850,6 +990,7 @@ export default function App() {
           hud={hud}
           muted={userPrefs.muted}
           soundCue={userPrefs.visualCues ? soundCue : null}
+          notice={notice}
           onToggleMute={() => updatePreferences({ muted: !userPrefs.muted })}
           onOpenInventory={() => {
             synthAudio.unlock();
@@ -884,11 +1025,12 @@ export default function App() {
         />
       )}
 
-      {/* Subtle Transient World Notification Toast */}
-      {notice && (screenState === 'playing' || screenState === 'title') && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-30 pointer-events-none px-4 max-w-[92vw]">
+      {/* Subtle Transient Notification Toast on Title Screen */}
+      {notice && screenState === 'title' && (
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 pointer-events-none px-4 max-w-[92vw]">
           <div
-            className={`rounded-md border px-4 py-2 text-xs font-semibold shadow-lg shadow-black/80 text-center ${
+            data-testid="title-toast"
+            className={`rounded-md border px-4 py-2 text-xs font-semibold shadow-lg shadow-black/80 text-center a11y-readable-sm ${
               notice.tone === 'success'
                 ? 'border-[#10b981] text-[#d1fae5]'
                 : notice.tone === 'warning'
@@ -904,7 +1046,20 @@ export default function App() {
 
       {/* In-Game Overlays */}
       {overlay?.type === 'dialogue' && (
-        <DialogueModal dialogueId={overlay.id} onComplete={handleDialogueComplete} />
+        <DialogueModal
+          dialogueId={overlay.id}
+          dialogueSpeed={userPrefs.dialogueSpeed}
+          reducedMotion={effectiveReducedMotion}
+          paused={screenState === 'paused'}
+          onCycleDialogueSpeed={handleCycleDialogueSpeed}
+          onPause={() => {
+            synthAudio.unlock();
+            synthAudio.playSfx('menu_select');
+            engineRef.current?.setPaused(true);
+            setScreenState('paused');
+          }}
+          onComplete={handleDialogueComplete}
+        />
       )}
       {overlay?.type === 'document' && (
         <DocumentModal documentId={overlay.id} onClose={handleCloseOverlay} />
@@ -943,7 +1098,7 @@ export default function App() {
       )}
 
       {/* Pause Modal */}
-      {screenState === 'paused' && (
+      {screenState === 'paused' && pauseSubModal === null && (
         <PauseModal
           save={engineRef.current?.getSaveSnapshot() || saveData}
           appVersion={appVersion}
@@ -962,17 +1117,51 @@ export default function App() {
           }}
           onToggleGraphicsQuality={handleToggleGraphicsQuality}
           onCheckUpdates={handleCheckUpdates}
+          onOpenCredits={() => {
+            synthAudio.playSfx('menu_select');
+            setPauseSubModal('credits');
+          }}
+          onOpenPrivacy={() => {
+            synthAudio.playSfx('menu_select');
+            setPauseSubModal('privacy');
+          }}
           onResume={() => {
             synthAudio.setBackgroundSuspended(false);
             synthAudio.unlock();
             synthAudio.playSfx('menu_select');
-            engineRef.current?.setPaused(false);
+            if (!overlayRef.current) {
+              engineRef.current?.setPaused(false);
+            }
             setScreenState('playing');
           }}
           onExportJson={handleExportJson}
           onImportJson={handleImportJson}
-          onRestart={handleStartNew}
+          onRestart={() =>
+            handleStartNew(engineRef.current?.getSaveSnapshot().activeCharacter || saveData.activeCharacter)
+          }
           onReturnTitle={handleReturnTitle}
+        />
+      )}
+
+      {screenState === 'paused' && pauseSubModal === 'credits' && (
+        <CreditsModal
+          appVersion={appVersion}
+          onClose={() => {
+            synthAudio.playSfx('menu_select');
+            setPauseSubModal(null);
+          }}
+        />
+      )}
+
+      {screenState === 'paused' && pauseSubModal === 'privacy' && (
+        <PrivacyModal
+          appVersion={appVersion}
+          hasSavedGame={hasSavedGame}
+          onEraseLocalData={handleEraseLocalData}
+          onClose={() => {
+            synthAudio.playSfx('menu_select');
+            setPauseSubModal(null);
+          }}
         />
       )}
 
@@ -981,6 +1170,11 @@ export default function App() {
         <UpdateModal
           currentVersion={appVersion}
           update={availableUpdate}
+          onBeforeInstall={() => {
+            if (screenStateRef.current === 'playing' || screenStateRef.current === 'paused') {
+              engineRef.current?.persistAutoSave();
+            }
+          }}
           onClose={() => setShowUpdateModal(false)}
         />
       )}

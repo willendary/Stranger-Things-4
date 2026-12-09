@@ -1,21 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CHARACTER_ORDER } from './characters';
+import { CHARACTER_ORDER, CHARACTERS } from './characters';
 import { GAME_MAPS, WORLD_MAP_NODES } from './maps';
 import {
   addItemToInventory,
   applyXpGain,
+  canConsumeItemEffectively,
   computeCharacterStats,
   createNewSaveData,
   isTileSolid,
   parseSaveData,
+  resolveCircleTileMovement,
   serializeSaveData,
   unlockSkillNode,
   validatePuzzleAnswer,
 } from './rules';
 import {
   buildQuests,
+  computeCampaignChapter,
   computeObjectiveGuidance,
+  createInitialInventory,
   DIALOGUES,
   getActiveObjectiveText,
   ITEM_CATALOG,
@@ -517,4 +521,266 @@ test('Cemetery Upside Down rift is gated by alpha_demogorgon_defeated and enemie
     }
   }
 });
+
+test('all 8 maps satisfy player/boss circle collision clearance and incoming portal BFS connectivity', () => {
+  const enemyRadiusByKind: Record<string, number> = {
+    demodog: 16,
+    demobat: 15,
+    thrall: 16,
+    mind_vine: 18,
+    demogorgon: 22,
+    alpha_demogorgon: 28,
+    vecna: 30,
+  };
+
+  for (const map of Object.values(GAME_MAPS)) {
+    const ts = map.tileSize;
+    const spawnTx = Math.floor(map.defaultSpawn.x / ts);
+    const spawnTy = Math.floor(map.defaultSpawn.y / ts);
+    const reachable = computeReachableTiles(map, spawnTx, spawnTy);
+
+    // Player spawn and checkpoint must not collide with solid tiles at player radius (13px)
+    const spawnMove = resolveCircleTileMovement(map, map.defaultSpawn.x, map.defaultSpawn.y, 0, 0, 13);
+    assert.equal(spawnMove.collidedX, false, `${map.id} defaultSpawn overlaps solid tile`);
+    assert.equal(spawnMove.collidedY, false, `${map.id} defaultSpawn overlaps solid tile`);
+
+    const cpMove = resolveCircleTileMovement(map, map.checkpointPos.x, map.checkpointPos.y, 0, 0, 13);
+    assert.equal(cpMove.collidedX, false, `${map.id} checkpointPos overlaps solid tile`);
+    assert.equal(cpMove.collidedY, false, `${map.id} checkpointPos overlaps solid tile`);
+
+    // Every enemy/boss spawn must clear solid tiles at its real collision radius
+    for (const enemy of map.enemySpawns) {
+      const r = enemyRadiusByKind[enemy.kind] ?? 16;
+      const emv = resolveCircleTileMovement(map, enemy.x, enemy.y, 0, 0, r);
+      assert.equal(emv.collidedX, false, `${map.id} enemy ${enemy.id} clips solid tile (r=${r})`);
+      assert.equal(emv.collidedY, false, `${map.id} enemy ${enemy.id} clips solid tile (r=${r})`);
+    }
+
+    // Every incoming portal targeting this map must land inside the main BFS connected component
+    for (const srcMap of Object.values(GAME_MAPS)) {
+      for (const portal of srcMap.portals) {
+        if (portal.targetMap !== map.id) continue;
+        const ltx = Math.floor(portal.targetX / ts);
+        const lty = Math.floor(portal.targetY / ts);
+        assert.ok(
+          reachable.has(`${ltx},${lty}`),
+          `Portal ${portal.id} landing (${ltx},${lty}) in ${map.id} must connect to defaultSpawn`
+        );
+        const lmv = resolveCircleTileMovement(map, portal.targetX, portal.targetY, 0, 0, 13);
+        assert.equal(lmv.collidedX, false, `Portal ${portal.id} landing clips solid tile`);
+        assert.equal(lmv.collidedY, false, `Portal ${portal.id} landing clips solid tile`);
+      }
+    }
+  }
+});
+
+test('every lore document, dialogue, catalog item, and both side quests are obtainable in the campaign', () => {
+  const obtainableDocs = new Set<string>();
+  const attachedDialogues = new Set<string>();
+  const obtainableItems = new Set<string>(createInitialInventory().map((i) => i.id));
+  // Puzzle rewards granted in App.tsx
+  obtainableItems.add('walkman_tape');
+  obtainableItems.add('lab_keycard');
+
+  for (const map of Object.values(GAME_MAPS)) {
+    for (const item of map.interactables) {
+      if (item.documentId) obtainableDocs.add(item.documentId);
+      if (item.dialogueId) {
+        attachedDialogues.add(item.dialogueId);
+        const dlg = DIALOGUES[item.dialogueId];
+        if (dlg?.grantDocumentId) obtainableDocs.add(dlg.grantDocumentId);
+        if (dlg?.grantItemId) obtainableItems.add(dlg.grantItemId);
+      }
+      if (item.itemId) obtainableItems.add(item.itemId);
+    }
+  }
+
+  for (const docId of Object.keys(LORE_DOCUMENTS)) {
+    assert.ok(obtainableDocs.has(docId), `Lore document "${docId}" is not obtainable on any map or dialogue`);
+  }
+  for (const dlgId of Object.keys(DIALOGUES)) {
+    assert.ok(attachedDialogues.has(dlgId), `Dialogue "${dlgId}" is not attached to any map interactable`);
+  }
+  for (const itemId of Object.keys(ITEM_CATALOG)) {
+    assert.ok(obtainableItems.has(itemId), `Catalog item "${itemId}" is never obtainable in campaign`);
+  }
+
+  // Verify both side quests complete cleanly
+  const sideQuests = buildQuests(
+    { met_eddie: true, met_joyce_cemetery: true },
+    [],
+    [],
+    ['doc_eddie_note']
+  ).filter((q) => q.type === 'side');
+  assert.equal(sideQuests.length, 2);
+  for (const sq of sideQuests) {
+    assert.ok(sq.objectives.every((o) => o.completed), `Side quest ${sq.id} should be completable`);
+  }
+});
+
+test('all 6 playable characters unlock all 3 skills and benefit from all 3 campaign equipment items', () => {
+  let inv = createInitialInventory();
+  inv = addItemToInventory(inv, 'spiked_bat_plus', 1);
+  inv = addItemToInventory(inv, 'creel_compass', 1);
+  inv = addItemToInventory(inv, 'eddie_pick', 1);
+
+  for (const cid of CHARACTER_ORDER) {
+    const save = createNewSaveData(cid);
+    const baseStats = computeCharacterStats(cid, save.characterProgress[cid], inv);
+
+    // Equip weapon + compass accessory
+    const equippedProg = {
+      ...save.characterProgress[cid],
+      equippedWeapon: ITEM_CATALOG.spiked_bat_plus.name,
+      equippedAccessory: ITEM_CATALOG.creel_compass.name,
+    };
+    const equippedStats = computeCharacterStats(cid, equippedProg, inv);
+    assert.equal(equippedStats.attack, baseStats.attack + 8);
+    assert.equal(equippedStats.defense, baseStats.defense + 5);
+    assert.equal(equippedStats.speed, baseStats.speed + 14);
+
+    // Swap accessory to Eddie's Pick
+    const pickProg = {
+      ...equippedProg,
+      equippedAccessory: ITEM_CATALOG.eddie_pick.name,
+    };
+    const pickStats = computeCharacterStats(cid, pickProg, inv);
+    assert.equal(pickStats.attack, baseStats.attack + 8 + 6);
+    assert.equal(pickStats.speed, baseStats.speed + 10);
+
+    // Unlock every skill node at least once
+    let prog = applyXpGain(save.characterProgress[cid], 1200).next;
+    assert.ok(prog.skillPoints >= 3, `${cid} should earn >= 3 skill points`);
+    for (const skill of CHARACTERS[cid].skills) {
+      const res = unlockSkillNode(cid, prog, skill.id);
+      assert.equal(res.success, true, `${cid} should unlock skill ${skill.id}`);
+      prog = res.next;
+    }
+    const skilledStats = computeCharacterStats(cid, prog, inv);
+    assert.ok(
+      skilledStats.maxHp >= baseStats.maxHp &&
+        skilledStats.attack >= baseStats.attack &&
+        skilledStats.specialCooldown <= baseStats.specialCooldown
+    );
+  }
+});
+
+test('legacy save migration rehydrates stripped items, reconciles puzzle/boss flags, and avoids softlocks', () => {
+  const nancySkill = CHARACTERS.nancy.skills[0];
+  const legacyPayload = JSON.stringify({
+    version: 0,
+    activeCharacter: 'nancy',
+    currentMap: 'lab',
+    playerX: 15 * 48,
+    playerY: 12 * 48,
+    playerHp: 90,
+    playerEnergy: 50,
+    chapter: 2,
+    flags: {
+      met_robin: true,
+      alpha_demogorgon_defeated: true,
+    },
+    solvedPuzzles: ['lab_terminal', 'lab_terminal', 'unknown_legacy_puzzle'],
+    defeatedBosses: [],
+    collectedDocuments: ['doc_nina_dossier', 'doc_nina_dossier'],
+    characterProgress: {
+      nancy: {
+        level: 4,
+        xp: 25,
+        xpToNext: 180,
+        skillPoints: 2,
+        unlockedSkills: { [nancySkill.id]: 99, nonexistent_skill: 3 },
+      },
+    },
+    inventory: [
+      { id: 'eggo', name: 'Waffles Eggo', category: 'consumable', quantity: 2, description: '' },
+      { id: 'eggo', name: 'Waffles Eggo', category: 'consumable', quantity: 1, description: '' },
+      { id: 'spiked_bat_plus', name: 'Taco Reforçado de Eddie', category: 'equipment', quantity: 1, description: '' },
+    ],
+  });
+
+  const migrated = parseSaveData(legacyPayload);
+  assert.ok(migrated);
+  // Bidirectional puzzle <-> flag sync prevents Lab elevator softlock
+  assert.equal(migrated.flags.lab_terminal_solved, true);
+  assert.deepEqual(migrated.solvedPuzzles, ['lab_terminal']);
+  assert.ok(migrated.inventory.some((i) => i.id === 'lab_keycard'));
+
+  // Bidirectional boss <-> flag sync prevents Cemetery rift or Alpha Demogorgon respawn desync
+  assert.equal(migrated.flags.alpha_demogorgon_defeated, true);
+  assert.ok(migrated.defeatedBosses.includes('alpha_demogorgon'));
+  assert.equal(migrated.chapter, 6);
+
+  // Stripped legacy inventory items rehydrated with catalog metadata & merged stacks
+  const eggo = migrated.inventory.find((i) => i.id === 'eggo');
+  assert.ok(eggo);
+  assert.equal(eggo.quantity, 3);
+  assert.equal(eggo.healHp, 45);
+  assert.equal(eggo.healEnergy, 15);
+  const bat = migrated.inventory.find((i) => i.id === 'spiked_bat_plus');
+  assert.ok(bat);
+  assert.equal(bat.slot, 'weapon');
+  assert.equal(bat.attackBonus, 8);
+
+  // Out-of-range skill rank clamped and invalid skill ID dropped
+  assert.equal(migrated.characterProgress.nancy.unlockedSkills[nancySkill.id], nancySkill.maxRank);
+  assert.equal(migrated.characterProgress.nancy.unlockedSkills.nonexistent_skill, undefined);
+});
+
+test('out-of-order objectives guide accurately and Vecna victory never regresses chapter or objective', () => {
+  // Player skips Robin and School, solves Lab Terminal directly
+  const outOfOrder = createNewSaveData('lucas');
+  outOfOrder.currentMap = 'lab';
+  outOfOrder.solvedPuzzles.push('lab_terminal');
+  outOfOrder.flags.lab_terminal_solved = true;
+  assert.equal(
+    computeCampaignChapter(
+      outOfOrder.flags,
+      outOfOrder.solvedPuzzles,
+      outOfOrder.defeatedBosses,
+      outOfOrder.collectedDocuments,
+      outOfOrder.chapter
+    ),
+    5
+  );
+  // Still guides back toward uncompleted Chapter 1 objective cleanly via unlocked portals
+  const gBeforeWin = computeObjectiveGuidance(outOfOrder);
+  assert.equal(gBeforeWin.targetMap, 'hawkins');
+  assert.ok(gBeforeWin.routeHint);
+
+  // If player goes straight ahead and defeats Vecna out of order, campaign recognizes victory
+  outOfOrder.currentMap = 'upside_down';
+  outOfOrder.defeatedBosses.push('alpha_demogorgon', 'vecna');
+  outOfOrder.flags.alpha_demogorgon_defeated = true;
+  outOfOrder.flags.vecna_defeated = true;
+  const objAfterWin = getActiveObjectiveText(
+    outOfOrder.flags,
+    outOfOrder.solvedPuzzles,
+    outOfOrder.defeatedBosses,
+    outOfOrder.collectedDocuments
+  );
+  assert.equal(objAfterWin.chapter, 7);
+  assert.match(objAfterWin.text, /Hawkins está salva/i);
+  const gAfterWin = computeObjectiveGuidance(outOfOrder);
+  assert.equal(gAfterWin.chapter, 7);
+  assert.equal(gAfterWin.routeHint, null);
+});
+
+test('canConsumeItemEffectively prevents wasting consumables at full HP and Energy', () => {
+  const eggo = { ...ITEM_CATALOG.eggo, quantity: 2 };
+  const medkit = { ...ITEM_CATALOG.medkit, quantity: 1 };
+  const soda = { ...ITEM_CATALOG.new_coke, quantity: 1 };
+  const tape = { ...ITEM_CATALOG.walkman_tape, quantity: 1 };
+
+  assert.equal(canConsumeItemEffectively(eggo, 110, 110, 120, 120, false), false);
+  assert.equal(canConsumeItemEffectively(medkit, 110, 110, 50, 120, false), false);
+  assert.equal(canConsumeItemEffectively(soda, 50, 110, 120, 120, false), false);
+  assert.equal(canConsumeItemEffectively(tape, 110, 110, 120, 120, false), false);
+
+  assert.equal(canConsumeItemEffectively(eggo, 90, 110, 120, 120, false), true);
+  assert.equal(canConsumeItemEffectively(medkit, 90, 110, 120, 120, false), true);
+  assert.equal(canConsumeItemEffectively(soda, 110, 110, 80, 120, false), true);
+  assert.equal(canConsumeItemEffectively(tape, 110, 110, 120, 120, true), true);
+});
+
 

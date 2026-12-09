@@ -304,6 +304,7 @@ export interface ProjectileRuntime {
   piercing?: boolean;
   kind: 'psychic' | 'slingshot' | 'shotgun' | 'firework' | 'sonic' | 'vecna_bolt' | 'spore' | 'lightning';
   hitIds?: Set<string>;
+  defenseFactor?: number;
 }
 
 export interface HazardZone {
@@ -313,12 +314,14 @@ export interface HazardZone {
   radius: number;
   maxRadius: number;
   warningTimer: number;
+  initialWarning?: number;
   activeTimer: number;
   damage: number;
   color: string;
   kind: 'spore_ring' | 'clock_curse' | 'lightning_strike' | 'sonic_trap';
   fromPlayer?: boolean;
   hasHitPlayer?: boolean;
+  tickCooldown?: number;
 }
 
 export interface FloatingText {

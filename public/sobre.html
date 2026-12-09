@@ -1,0 +1,444 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Sobre — Stranger Things — The Upside Down (Projeto de Fã)</title>
+    <meta
+      name="description"
+      content="Página pública oficial de informações, screenshots reais, requisitos, notas da versão, privacidade, suporte e créditos do projeto independente de fã Stranger Things — The Upside Down."
+    />
+    <meta property="og:title" content="Stranger Things — The Upside Down — Informações & Screenshots" />
+    <meta
+      property="og:description"
+      content="RPG independente de fã em Pixel Art HD com campanha de 7 capítulos, 8 mapas e 6 personagens jogáveis. Sem vínculo oficial."
+    />
+    <meta property="og:type" content="website" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --bg: #07070c;
+        --panel: #100c14;
+        --panel-soft: #16111e;
+        --border: #2f2338;
+        --border-red: #7f1d1d;
+        --text: #f2ece4;
+        --muted: #c7b9c2;
+        --crimson: #dc2626;
+        --crimson-hover: #b91c1c;
+        --amber: #fde68a;
+        --emerald: #a7f3d0;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+        line-height: 1.6;
+        overflow-x: hidden;
+      }
+      a {
+        color: #fca5a5;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+      a:hover {
+        color: #fecaca;
+      }
+      .wrap {
+        max-width: 1080px;
+        margin: 0 auto;
+        padding: 24px 18px 56px;
+      }
+      .topbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding-bottom: 18px;
+        border-bottom: 1px solid var(--border);
+        margin-bottom: 24px;
+      }
+      .brand {
+        font-family: 'Cinzel', Georgia, serif;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        font-size: 1.15rem;
+        color: #f7efe6;
+      }
+      .brand span {
+        display: block;
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 0.72rem;
+        letter-spacing: 0.12em;
+        color: #fca5a5;
+        margin-top: 2px;
+      }
+      .nav-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 44px;
+        padding: 0 18px;
+        border-radius: 6px;
+        font-weight: 600;
+        font-size: 0.9rem;
+        text-decoration: none;
+        transition: background-color 150ms ease, border-color 150ms ease;
+      }
+      .btn-primary {
+        background: var(--crimson);
+        color: #ffffff;
+        border: 1px solid #ef4444;
+      }
+      .btn-primary:hover {
+        background: var(--crimson-hover);
+        color: #ffffff;
+      }
+      .btn-secondary {
+        background: var(--panel-soft);
+        color: var(--text);
+        border: 1px solid var(--border);
+      }
+      .btn-secondary:hover {
+        background: #20192b;
+        color: #ffffff;
+      }
+      .disclaimer {
+        background: #1b1116;
+        border: 1px solid var(--border-red);
+        border-radius: 8px;
+        padding: 14px 16px;
+        margin-bottom: 24px;
+        font-size: 0.88rem;
+        color: #f6d5d5;
+      }
+      .disclaimer strong {
+        color: #ffffff;
+      }
+      .hero {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 24px;
+        margin-bottom: 28px;
+      }
+      .hero h1 {
+        font-family: 'Cinzel', Georgia, serif;
+        font-size: clamp(1.6rem, 3.6vw, 2.35rem);
+        margin: 0 0 10px;
+        line-height: 1.2;
+      }
+      .meta-row {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 0.82rem;
+        color: var(--amber);
+        margin-bottom: 14px;
+      }
+      .hero p {
+        color: var(--muted);
+        margin: 0 0 18px;
+        max-width: 72ch;
+      }
+      h2 {
+        font-family: 'Cinzel', Georgia, serif;
+        font-size: 1.25rem;
+        margin: 0 0 14px;
+        color: #f7efe6;
+      }
+      .section {
+        margin-bottom: 28px;
+      }
+      .gallery {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+        gap: 16px;
+      }
+      figure {
+        margin: 0;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        overflow: hidden;
+      }
+      figure img {
+        display: block;
+        width: 100%;
+        height: auto;
+        aspect-ratio: 16 / 9;
+        object-fit: cover;
+        background: #050409;
+      }
+      figcaption {
+        padding: 10px 12px;
+        font-size: 0.82rem;
+        color: var(--muted);
+        border-top: 1px solid var(--border);
+      }
+      .grid-2 {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+        gap: 16px;
+      }
+      .card {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 18px 20px;
+      }
+      .card ul {
+        margin: 0;
+        padding-left: 18px;
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+      .card li {
+        margin-bottom: 6px;
+      }
+      .card p {
+        margin: 0 0 10px;
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+      .mono {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 0.85em;
+        color: var(--emerald);
+      }
+      footer {
+        margin-top: 32px;
+        padding-top: 18px;
+        border-top: 1px solid var(--border);
+        font-size: 0.82rem;
+        color: #9b8d99;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 10px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="topbar">
+        <div class="brand">
+          STRANGER THINGS — THE UPSIDE DOWN
+          <span>VERSÃO v1.0.0 · PROJETO INDEPENDENTE DE FÃ</span>
+        </div>
+        <nav class="nav-actions" aria-label="Ações principais">
+          <a class="btn btn-primary" href="./">Jogar no Navegador</a>
+          <a
+            class="btn btn-secondary"
+            href="https://github.com/willendary/Stranger-Things-4/releases"
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            Releases / APK Android
+          </a>
+        </nav>
+      </header>
+
+      <aside class="disclaimer" role="note" aria-label="Aviso de projeto não oficial">
+        <strong>Aviso legal e de não-afiliação:</strong> este é um projeto independente de fã, sem
+        fins comerciais e <strong>sem qualquer vínculo oficial, patrocínio, aprovação ou endosso</strong>
+        da Netflix ou dos detentores das marcas e direitos autorais de Stranger Things. Toda a
+        programação, arte pixel art procedural, trilha synth Web Audio e textos do jogo foram
+        produzidos de forma autoral para demonstração e estudo.
+      </aside>
+
+      <main>
+        <section class="hero">
+          <div class="meta-row">Versão atual: v1.0.0 · Web (Desktop &amp; Mobile) + Android (Capacitor 9)</div>
+          <h1>RPG de Aventura, Exploração e Sobrevivência em Pixel Art HD</h1>
+          <p>
+            Explore Hawkins (1986) e o Mundo Invertido em uma campanha offline de 7 capítulos e 8
+            mapas interconectados. Alterne entre 6 personagens jogáveis com habilidades próprias e
+            árvores de evolução, resolva 3 puzzles narrativos, enfrente chefes em múltiplas fases e
+            salve seu progresso localmente com exportação e importação em JSON.
+          </p>
+          <div class="nav-actions">
+            <a class="btn btn-primary" href="./">Abrir Jogo Agora</a>
+            <a
+              class="btn btn-secondary"
+              href="https://github.com/willendary/Stranger-Things-4"
+              rel="noopener noreferrer"
+              target="_blank"
+            >
+              Código-Fonte no GitHub
+            </a>
+          </div>
+        </section>
+
+        <section class="section" aria-labelledby="sec-screenshots">
+          <h2 id="sec-screenshots">Screenshots Reais do Jogo</h2>
+          <div class="gallery">
+            <figure>
+              <img
+                src="./screenshots/title-screen.png"
+                alt="Tela inicial de Stranger Things — The Upside Down com seleção de 6 personagens"
+                width="1280"
+                height="720"
+                loading="eager"
+              />
+              <figcaption>
+                Tela inicial com seleção imediata entre Eleven, Steve, Max, Dustin, Lucas e Nancy.
+              </figcaption>
+            </figure>
+            <figure>
+              <img
+                src="./screenshots/hawkins-gameplay.png"
+                alt="Exploração em tempo real no Centro de Hawkins com HUD, minimapa e controles táteis"
+                width="1280"
+                height="720"
+                loading="lazy"
+              />
+              <figcaption>
+                Exploração no Centro de Hawkins (1986) com pixel art HD, iluminação dinâmica,
+                minimapa e controles completos.
+              </figcaption>
+            </figure>
+            <figure>
+              <img
+                src="./screenshots/pause-accessibility.png"
+                alt="Menu de pausa exibindo volumes separados, acessibilidade, qualidade gráfica e backup de save"
+                width="1280"
+                height="720"
+                loading="lazy"
+              />
+              <figcaption>
+                Menu de pausa com controle de música/efeitos, acessibilidade, qualidade gráfica e
+                exportação/importação de save JSON.
+              </figcaption>
+            </figure>
+          </div>
+        </section>
+
+        <section class="section grid-2">
+          <article class="card" aria-labelledby="sec-reqs">
+            <h2 id="sec-reqs">Requisitos e Compatibilidade</h2>
+            <ul>
+              <li>
+                <strong>Navegadores Desktop:</strong> Chrome, Edge, Firefox ou Safari atualizados com
+                suporte a HTML5 Canvas 2D, Web Audio API e <span class="mono">localStorage</span>.
+              </li>
+              <li>
+                <strong>Navegadores Mobile:</strong> Android Chrome ou iOS Safari (retrato e paisagem
+                com joystick virtual e áreas seguras).
+              </li>
+              <li>
+                <strong>App Android (APK/AAB):</strong> Android 7.0+ (API 24+, target SDK 35+), cerca
+                de 25 MB livres de armazenamento interno.
+              </li>
+              <li>
+                <strong>Controles:</strong> Teclado (WASD/Setas, Espaço, Shift, Q, E, H, P/Esc) ou
+                toque na tela.
+              </li>
+              <li>
+                <strong>Conexão:</strong> Jogo 100% jogável offline após o carregamento; internet é
+                usada apenas se você consultar atualizações do APK.
+              </li>
+            </ul>
+          </article>
+
+          <article class="card" aria-labelledby="sec-notes">
+            <h2 id="sec-notes">Notas da Versão (v1.0.0)</h2>
+            <ul>
+              <li>Campanha completa de 7 capítulos e 8 mapas interconectados (Hawkins + Mundo Invertido).</li>
+              <li>6 personagens jogáveis com combate balanceado, mira assistida e árvore de habilidades.</li>
+              <li>Trilha synth e efeitos sonoros 100% Web Audio com volumes independentes e pausa automática em segundo plano.</li>
+              <li>Acessibilidade: texto ampliado, movimento reduzido, sinais visuais e velocidade de diálogo.</li>
+              <li>Salvamento local resiliente com backup automático, exportação/importação JSON e limpeza total em 2 etapas.</li>
+              <li>Atualizador Android direto com verificação HTTPS, checksum SHA-256, checagem de espaço e bloqueio de downgrade.</li>
+            </ul>
+          </article>
+        </section>
+
+        <section class="section grid-2">
+          <article class="card" aria-labelledby="sec-privacy">
+            <h2 id="sec-privacy">Privacidade e Dados Locais</h2>
+            <p>
+              O jogo <strong>não exige conta</strong>, não exibe anúncios, não utiliza rastreadores
+              ou telemetria e não envia dados pessoais para servidores próprios.
+            </p>
+            <p>
+              Progresso da campanha, preferências de áudio, acessibilidade e qualidade gráfica ficam
+              gravados somente no armazenamento local do seu dispositivo e podem ser apagados a
+              qualquer momento em <strong>Privacidade → Apagar Todos os Dados Locais</strong>.
+            </p>
+            <p>
+              Leia o documento completo: 
+              <a
+                href="https://github.com/willendary/Stranger-Things-4/blob/main/PRIVACY.md"
+                rel="noopener noreferrer"
+                target="_blank"
+              >
+                Política de Privacidade (PRIVACY.md)
+              </a>
+            </p>
+          </article>
+
+          <article class="card" aria-labelledby="sec-support">
+            <h2 id="sec-support">Suporte e Créditos</h2>
+            <p>
+              <strong>Suporte e reporte de bugs:</strong> abra uma issue descrevendo a versão
+              exibida no menu de pausa, navegador/aparelho e passos para reproduzir em 
+              <a
+                href="https://github.com/willendary/Stranger-Things-4/issues"
+                rel="noopener noreferrer"
+                target="_blank"
+              >
+                GitHub Issues
+              </a>
+              .
+            </p>
+            <ul>
+              <li><strong>Engine, Pixel Art &amp; Áudio Synth:</strong> Implementação autoral em Canvas 2D e Web Audio API.</li>
+              <li><strong>Stack Open-Source:</strong> React 19, TypeScript, Vite 8, Tailwind CSS, Capacitor 9 e Lucide Icons.</li>
+              <li><strong>Tipografia:</strong> Cinzel, Plus Jakarta Sans e JetBrains Mono (Google Fonts).</li>
+            </ul>
+          </article>
+        </section>
+      </main>
+
+      <footer>
+        <span>Stranger Things — The Upside Down · v1.0.0 · Projeto independente de fã (não oficial)</span>
+        <span>
+          <a href="./">Voltar ao Jogo</a> ·
+          <a
+            href="https://github.com/willendary/Stranger-Things-4/blob/main/PRIVACY.md"
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            Privacidade
+          </a>
+          ·
+          <a
+            href="https://github.com/willendary/Stranger-Things-4/issues"
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            Suporte
+          </a>
+        </span>
+      </footer>
+    </div>
+  </body>
+</html>

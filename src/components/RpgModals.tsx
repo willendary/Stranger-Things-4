@@ -1,11 +1,16 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { CHARACTER_ORDER, CHARACTERS } from '../game/characters';
 import { GAME_MAPS, WORLD_MAP_NODES } from '../game/maps';
 import { getPortraitDataUrl } from '../game/pixelArt';
 import { computeCharacterStats } from '../game/rules';
 import { buildQuests, LORE_DOCUMENTS } from '../game/story';
 import type { CharacterId, MapId, RunSummarySnapshot, SaveGameData } from '../game/types';
-import type { ReducedMotionMode, UserPreferences } from '../game/preferences';
+import {
+  type DialogueSpeed,
+  getDialogueSpeedLabel,
+  type ReducedMotionMode,
+  type UserPreferences,
+} from '../game/preferences';
 import { GRAPHICS_QUALITY_PRESETS, type GraphicsQuality } from '../game/visualBible';
 
 /* -------------------------------------------------------------------------- */
@@ -464,13 +469,24 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               const isHere = save.currentMap === node.id;
               const isObjective = objectiveTargetMap === node.id;
               const shortName = mapDef.name.split('—')[0].trim();
-              const visibleLabel = discovered || isObjective ? shortName : '???';
+              const pinLabels: Record<MapId, string> = {
+                hawkins: 'Hawkins',
+                school: 'Escola High',
+                forest: 'Mirkwood',
+                cemetery: 'Cemitério',
+                creel_house: 'Casa Creel',
+                lab: 'Laboratório',
+                underground: 'Túneis',
+                upside_down: 'Mundo Invertido',
+              };
+              const visibleLabel = discovered || isObjective ? pinLabels[node.id] : '???';
               return (
                 <button
                   key={node.id}
                   type="button"
                   disabled={!discovered || isHere}
                   onClick={() => onFastTravel(node.id)}
+                  title={discovered || isObjective ? shortName : 'Região ainda não descoberta'}
                   aria-label={
                     isHere
                       ? `${shortName} (Posição atual${isObjective ? ', Objetivo ativo' : ''})`
@@ -568,6 +584,8 @@ interface PauseModalProps {
   onUpdatePreferences: (patch: Partial<UserPreferences>) => void;
   onToggleGraphicsQuality: () => void;
   onCheckUpdates: () => void;
+  onOpenCredits: () => void;
+  onOpenPrivacy: () => void;
   onResume: () => void;
   onExportJson: () => void;
   onImportJson: (raw: string) => void;
@@ -576,12 +594,488 @@ interface PauseModalProps {
 }
 
 const REDUCED_MOTION_CYCLE: ReducedMotionMode[] = ['system', 'on', 'off'];
+const DIALOGUE_SPEED_CYCLE: DialogueSpeed[] = ['normal', 'fast', 'instant'];
 
 function getReducedMotionLabel(mode: ReducedMotionMode, effective: boolean): string {
   if (mode === 'on') return 'Ativo';
   if (mode === 'off') return 'Desligado';
   return effective ? 'Sistema (Ativo)' : 'Sistema';
 }
+
+interface AudioAccessibilitySectionProps {
+  idPrefix: string;
+  graphicsQuality: GraphicsQuality;
+  preferences: UserPreferences;
+  effectiveReducedMotion: boolean;
+  onUpdatePreferences: (patch: Partial<UserPreferences>) => void;
+  onToggleGraphicsQuality: () => void;
+}
+
+const AudioAccessibilitySection: React.FC<AudioAccessibilitySectionProps> = ({
+  idPrefix,
+  graphicsQuality,
+  preferences,
+  effectiveReducedMotion,
+  onUpdatePreferences,
+  onToggleGraphicsQuality,
+}) => {
+  const qualityPreset = GRAPHICS_QUALITY_PRESETS[graphicsQuality];
+  const musicPct = Math.round(preferences.musicVolume * 100);
+  const sfxPct = Math.round(preferences.sfxVolume * 100);
+
+  const cycleReducedMotion = () => {
+    const idx = REDUCED_MOTION_CYCLE.indexOf(preferences.reducedMotion);
+    const next = REDUCED_MOTION_CYCLE[(idx + 1) % REDUCED_MOTION_CYCLE.length];
+    onUpdatePreferences({ reducedMotion: next });
+  };
+
+  const cycleDialogueSpeed = () => {
+    const idx = DIALOGUE_SPEED_CYCLE.indexOf(preferences.dialogueSpeed);
+    const next = DIALOGUE_SPEED_CYCLE[(idx + 1) % DIALOGUE_SPEED_CYCLE.length];
+    onUpdatePreferences({ dialogueSpeed: next });
+  };
+
+  return (
+    <div className="space-y-2.5">
+      <section
+        aria-label="Áudio e Acessibilidade"
+        className="rounded-md border border-[#3a2c40] bg-[#15101d] p-3.5 space-y-3"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold text-[#f5efe8] tracking-wide">
+            Áudio & Acessibilidade
+          </h3>
+          <button
+            type="button"
+            aria-pressed={preferences.muted}
+            onClick={() => onUpdatePreferences({ muted: !preferences.muted })}
+            className={`min-h-[34px] px-2.5 rounded border text-[11px] font-semibold transition-colors ${
+              preferences.muted
+                ? 'border-[#e11d48] bg-[#2a0c16] text-[#fda4af]'
+                : 'border-[#3a2c40] bg-[#1d1728] text-[#e5dce2] hover:border-[#6e404e]'
+            }`}
+          >
+            {preferences.muted ? 'Silenciado' : 'Som Ativo'}
+          </button>
+        </div>
+
+        <div className="space-y-2">
+          <div>
+            <div className="flex items-center justify-between text-[11px] text-[#cfc2cb]">
+              <label htmlFor={`${idPrefix}-music-vol`}>Volume da Música</label>
+              <span className="font-mono-num text-[#f5efe8]">{musicPct}%</span>
+            </div>
+            <input
+              id={`${idPrefix}-music-vol`}
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={musicPct}
+              disabled={preferences.muted}
+              onChange={(e) =>
+                onUpdatePreferences({ musicVolume: Number(e.target.value) / 100 })
+              }
+              className="game-slider disabled:opacity-45"
+            />
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between text-[11px] text-[#cfc2cb]">
+              <label htmlFor={`${idPrefix}-sfx-vol`}>Volume dos Efeitos</label>
+              <span className="font-mono-num text-[#f5efe8]">{sfxPct}%</span>
+            </div>
+            <input
+              id={`${idPrefix}-sfx-vol`}
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={sfxPct}
+              disabled={preferences.muted}
+              onChange={(e) =>
+                onUpdatePreferences({ sfxVolume: Number(e.target.value) / 100 })
+              }
+              className="game-slider disabled:opacity-45"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            aria-pressed={effectiveReducedMotion}
+            onClick={cycleReducedMotion}
+            className={`min-h-[44px] rounded border px-2.5 py-1.5 text-left transition-colors ${
+              effectiveReducedMotion
+                ? 'border-[#38bdf8] bg-[#102130] text-[#e0f2fe]'
+                : 'border-[#2f2538] bg-[#191423] text-[#d5c8d1] hover:border-[#553e5c]'
+            }`}
+          >
+            <div className="text-[10px] text-[#a798a3] leading-tight">Movimento Reduzido</div>
+            <div className="text-[11px] font-semibold leading-tight mt-0.5">
+              {getReducedMotionLabel(preferences.reducedMotion, effectiveReducedMotion)}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={preferences.visualCues}
+            onClick={() => onUpdatePreferences({ visualCues: !preferences.visualCues })}
+            className={`min-h-[44px] rounded border px-2.5 py-1.5 text-left transition-colors ${
+              preferences.visualCues
+                ? 'border-[#10b981] bg-[#0e221c] text-[#d1fae5]'
+                : 'border-[#2f2538] bg-[#191423] text-[#d5c8d1] hover:border-[#553e5c]'
+            }`}
+          >
+            <div className="text-[10px] text-[#a798a3] leading-tight">Sinais Visuais</div>
+            <div className="text-[11px] font-semibold leading-tight mt-0.5">
+              {preferences.visualCues ? 'Ativos' : 'Desligados'}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={preferences.largeText}
+            onClick={() => onUpdatePreferences({ largeText: !preferences.largeText })}
+            className={`min-h-[44px] rounded border px-2.5 py-1.5 text-left transition-colors ${
+              preferences.largeText
+                ? 'border-[#f59e0b] bg-[#24190c] text-[#fef3c7]'
+                : 'border-[#2f2538] bg-[#191423] text-[#d5c8d1] hover:border-[#553e5c]'
+            }`}
+          >
+            <div className="text-[10px] text-[#a798a3] leading-tight">Tamanho do Texto</div>
+            <div className="text-[11px] font-semibold leading-tight mt-0.5">
+              {preferences.largeText ? 'Maior' : 'Padrão'}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={cycleDialogueSpeed}
+            aria-label={`Velocidade do diálogo: ${getDialogueSpeedLabel(preferences.dialogueSpeed)}`}
+            className="min-h-[44px] rounded border border-[#2f2538] bg-[#191423] text-[#d5c8d1] hover:border-[#553e5c] px-2.5 py-1.5 text-left transition-colors"
+          >
+            <div className="text-[10px] text-[#a798a3] leading-tight">Diálogo</div>
+            <div className="text-[11px] font-semibold leading-tight mt-0.5 text-[#f5efe8]">
+              {getDialogueSpeedLabel(preferences.dialogueSpeed)}
+            </div>
+          </button>
+        </div>
+      </section>
+
+      <button
+        type="button"
+        onClick={onToggleGraphicsQuality}
+        aria-label={`Alternar qualidade gráfica (atual: ${qualityPreset.label})`}
+        className="min-h-[46px] w-full rounded-md border border-[#3a2c40] bg-[#17121f] hover:bg-[#221b2e] px-3.5 py-2 text-left transition-colors"
+      >
+        <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[#f2ece4]">
+          <span>Qualidade Gráfica</span>
+          <span
+            className={`font-mono-num text-[11px] ${
+              graphicsQuality === 'high' ? 'text-[#93c5fd]' : 'text-[#6ee7b7]'
+            }`}
+          >
+            {qualityPreset.label}
+          </span>
+        </div>
+        <div className="text-[10px] text-[#a99ba6] mt-0.5 leading-snug a11y-readable-sm">
+          {qualityPreset.description}
+        </div>
+      </button>
+    </div>
+  );
+};
+
+interface OptionsModalProps {
+  appVersion: string;
+  graphicsQuality: GraphicsQuality;
+  preferences: UserPreferences;
+  effectiveReducedMotion: boolean;
+  onUpdatePreferences: (patch: Partial<UserPreferences>) => void;
+  onToggleGraphicsQuality: () => void;
+  onClose: () => void;
+}
+
+export const OptionsModal: React.FC<OptionsModalProps> = ({
+  appVersion,
+  graphicsQuality,
+  preferences,
+  effectiveReducedMotion,
+  onUpdatePreferences,
+  onToggleGraphicsQuality,
+  onClose,
+}) => {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center safe-pad-screen"
+      style={{ backgroundColor: 'rgba(5, 4, 9, 0.84)' }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Opções de Áudio, Visual e Acessibilidade"
+    >
+      <div
+        className="w-full max-w-md max-h-[90vh] overflow-y-auto game-scroll rounded-lg border border-[#7f1d1d] p-5 sm:p-6 shadow-2xl shadow-black"
+        style={{ backgroundColor: '#100c14' }}
+      >
+        <div className="flex items-baseline justify-between gap-2 mb-3">
+          <h2 className="font-display text-xl font-bold text-[#f7efe6]">Opções</h2>
+          <span className="font-mono-num text-xs text-[#b8abb4]">v{appVersion}</span>
+        </div>
+        <p className="text-xs text-[#cfc2cb] mb-4 leading-relaxed a11y-readable-sm">
+          Suas preferências de som, legenda visual, velocidade de diálogo e qualidade gráfica são salvas automaticamente neste dispositivo.
+        </p>
+
+        <AudioAccessibilitySection
+          idPrefix="title-pref"
+          graphicsQuality={graphicsQuality}
+          preferences={preferences}
+          effectiveReducedMotion={effectiveReducedMotion}
+          onUpdatePreferences={onUpdatePreferences}
+          onToggleGraphicsQuality={onToggleGraphicsQuality}
+        />
+
+        <div className="mt-4">
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[46px] w-full rounded-md bg-[#dc2626] hover:bg-[#b91c1c] text-white text-sm font-semibold"
+          >
+            Concluir Opções
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+interface CreditsModalProps {
+  appVersion: string;
+  onClose: () => void;
+}
+
+export const CreditsModal: React.FC<CreditsModalProps> = ({ appVersion, onClose }) => {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center safe-pad-screen"
+      style={{ backgroundColor: 'rgba(5, 4, 9, 0.84)' }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Créditos e Informações da Versão"
+    >
+      <div
+        className="w-full max-w-md max-h-[90vh] overflow-y-auto game-scroll rounded-lg border border-[#7f1d1d] p-5 sm:p-6 shadow-2xl shadow-black"
+        style={{ backgroundColor: '#100c14' }}
+      >
+        <div className="flex items-baseline justify-between gap-2 mb-3">
+          <h2 className="font-display text-xl font-bold text-[#f7efe6]">Créditos</h2>
+          <span className="font-mono-num text-xs text-[#fca5a5]">v{appVersion}</span>
+        </div>
+
+        <div className="space-y-3 text-xs text-[#d6cad2] leading-relaxed a11y-readable-sm">
+          <div className="rounded-md border border-[#2f2438] bg-[#16111e] p-3">
+            <div className="font-semibold text-[#f5efe8] mb-1">Arte & Direção Visual</div>
+            <p>
+              Pixel art procedural 16-bit (grade de 48×48 px, escala inteira e paletas por bioma) renderizada em Canvas 2D sob a Bíblia Visual do projeto.
+            </p>
+          </div>
+
+          <div className="rounded-md border border-[#2f2438] bg-[#16111e] p-3">
+            <div className="font-semibold text-[#f5efe8] mb-1">Trilha & Efeitos Sonoros</div>
+            <p>
+              Sintetizador procedural em tempo real via Web Audio API com progressões originais inspiradas no synthwave dos anos 80, sem amostras ou melodias protegidas.
+            </p>
+          </div>
+
+          <div className="rounded-md border border-[#2f2438] bg-[#16111e] p-3">
+            <div className="font-semibold text-[#f5efe8] mb-1">Tecnologia & Tipografia</div>
+            <p>
+              React, TypeScript, Vite, Tailwind CSS e Capacitor. Fontes: Cinzel, Plus Jakarta Sans e JetBrains Mono (SIL Open Font License).
+            </p>
+          </div>
+
+          <div className="rounded-md border border-[#5c1c2a] bg-[#210d14] p-3 text-[#fecdd3]">
+            <div className="font-semibold text-[#fda4af] mb-0.5">Aviso de Projeto Não Oficial</div>
+            <p>
+              Protótipo educacional/homenagem independente, sem fins comerciais e sem afiliação à Netflix ou aos criadores oficiais.
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-4 flex flex-col gap-2">
+          <a
+            href={`${import.meta.env.BASE_URL}sobre.html`}
+            className="min-h-[44px] w-full rounded-md border border-[#3a2c40] bg-[#17121f] hover:bg-[#221b2e] text-xs font-semibold text-[#f2ece4] flex items-center justify-center no-underline"
+          >
+            Página Pública, Screenshots &amp; Suporte
+          </a>
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[46px] w-full rounded-md bg-[#dc2626] hover:bg-[#b91c1c] text-white text-sm font-semibold"
+          >
+            Fechar Créditos
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+interface PrivacyModalProps {
+  appVersion: string;
+  hasSavedGame: boolean;
+  onEraseLocalData: () => void;
+  onClose: () => void;
+}
+
+export const PrivacyModal: React.FC<PrivacyModalProps> = ({
+  appVersion,
+  hasSavedGame,
+  onEraseLocalData,
+  onClose,
+}) => {
+  const [confirmingErase, setConfirmingErase] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        if (confirmingErase) {
+          setConfirmingErase(false);
+        } else {
+          onClose();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [confirmingErase, onClose]);
+
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center safe-pad-screen"
+      style={{ backgroundColor: 'rgba(5, 4, 9, 0.84)' }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Privacidade, Segurança e Dados Locais"
+    >
+      <div
+        className="w-full max-w-md max-h-[90vh] overflow-y-auto game-scroll rounded-lg border border-[#7f1d1d] p-5 sm:p-6 shadow-2xl shadow-black"
+        style={{ backgroundColor: '#100c14' }}
+      >
+        <div className="flex items-baseline justify-between gap-2 mb-3">
+          <h2 className="font-display text-xl font-bold text-[#f7efe6]">Privacidade & Dados</h2>
+          <span className="font-mono-num text-xs text-[#fca5a5]">v{appVersion}</span>
+        </div>
+
+        <div className="space-y-3 text-xs text-[#d6cad2] leading-relaxed a11y-readable-sm">
+          <div className="rounded-md border border-[#2f2438] bg-[#16111e] p-3">
+            <div className="font-semibold text-[#f5efe8] mb-1">Armazenamento 100% Local</div>
+            <p>
+              Seu progresso de campanha, backup automático e preferências de áudio, acessibilidade e gráficos ficam salvos apenas neste dispositivo (localStorage). Não há contas, anúncios, cookies próprios ou telemetria.
+            </p>
+          </div>
+
+          <div className="rounded-md border border-[#2f2438] bg-[#16111e] p-3">
+            <div className="font-semibold text-[#f5efe8] mb-1">Conexões Externas Auditadas</div>
+            <p>
+              O jogo consulta apenas Google Fonts para tipografia e, nos APKs compilados via GitHub Actions, a API pública do GitHub Releases (HTTPS) para verificar novas versões — sem enviar saves ou dados pessoais.
+            </p>
+          </div>
+
+          <div className="rounded-md border border-[#2f2438] bg-[#16111e] p-3">
+            <div className="font-semibold text-[#f5efe8] mb-1">Faixa Indicativa & Contato</div>
+            <p>
+              Suspense sobrenatural e combate estilizado em pixel art (recomendação informativa 12+). Política completa em <span className="font-mono-num text-[#f5efe8]">PRIVACY.md</span>; dúvidas ou solicitações via Issues do repositório no GitHub.
+            </p>
+          </div>
+
+          <div className="rounded-md border border-[#5c1c2a] bg-[#210d14] p-3 space-y-2.5">
+            <div>
+              <div className="font-semibold text-[#fda4af] mb-0.5">Seus Dados neste Dispositivo</div>
+              <p className="text-[#fecdd3]">
+                {hasSavedGame
+                  ? 'Existe uma campanha salva localmente. Você pode apagar todo o progresso, backups e preferências agora.'
+                  : 'Você pode limpar imediatamente todas as preferências e chaves locais gravadas por este jogo.'}
+              </p>
+            </div>
+
+            {confirmingErase ? (
+              <div className="space-y-2 pt-1">
+                <p className="text-[11px] font-semibold text-[#fde68a]">
+                  Confirmar exclusão definitiva de todo o save local e preferências?
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingErase(false)}
+                    className="min-h-[42px] rounded-md border border-[#3a2c40] bg-[#17121f] hover:bg-[#221b2e] text-xs font-semibold text-[#f2ece4]"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="confirm-erase-local-data"
+                    onClick={() => {
+                      setConfirmingErase(false);
+                      onEraseLocalData();
+                    }}
+                    className="min-h-[42px] rounded-md bg-[#dc2626] hover:bg-[#b91c1c] text-xs font-semibold text-white"
+                  >
+                    Apagar Tudo
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                data-testid="erase-local-data-btn"
+                onClick={() => setConfirmingErase(true)}
+                className="min-h-[42px] w-full rounded-md border border-[#9f1239] bg-[#31101b] hover:bg-[#471626] text-xs font-semibold text-[#fecdd3]"
+              >
+                Apagar Todos os Dados Locais
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="mt-4">
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[46px] w-full rounded-md bg-[#dc2626] hover:bg-[#b91c1c] text-white text-sm font-semibold"
+          >
+            Fechar Privacidade
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 export const PauseModal: React.FC<PauseModalProps> = ({
   save,
@@ -595,6 +1089,8 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   onUpdatePreferences,
   onToggleGraphicsQuality,
   onCheckUpdates,
+  onOpenCredits,
+  onOpenPrivacy,
   onResume,
   onExportJson,
   onImportJson,
@@ -602,28 +1098,37 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   onReturnTitle,
 }) => {
   const fileRef = useRef<HTMLInputElement | null>(null);
-  const qualityPreset = GRAPHICS_QUALITY_PRESETS[graphicsQuality];
+  const restartConfirmRef = useRef<HTMLDivElement | null>(null);
+  const [confirmingRestart, setConfirmingRestart] = useState(false);
+
+  useEffect(() => {
+    if (confirmingRestart) {
+      restartConfirmRef.current?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [confirmingRestart]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    // Reset value immediately so the same file can be re-selected if needed
+    e.target.value = '';
     if (!file) return;
+    if (file.size > 512 * 1024) {
+      onImportJson('');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
         onImportJson(reader.result);
+      } else {
+        onImportJson('');
       }
+    };
+    reader.onerror = () => {
+      onImportJson('');
     };
     reader.readAsText(file);
   };
-
-  const cycleReducedMotion = () => {
-    const idx = REDUCED_MOTION_CYCLE.indexOf(preferences.reducedMotion);
-    const next = REDUCED_MOTION_CYCLE[(idx + 1) % REDUCED_MOTION_CYCLE.length];
-    onUpdatePreferences({ reducedMotion: next });
-  };
-
-  const musicPct = Math.round(preferences.musicVolume * 100);
-  const sfxPct = Math.round(preferences.sfxVolume * 100);
 
   return (
     <div
@@ -675,142 +1180,14 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             Retomar Jogo
           </button>
 
-          {/* Audio & Accessibility Panel */}
-          <section
-            aria-label="Áudio e Acessibilidade"
-            className="rounded-md border border-[#3a2c40] bg-[#15101d] p-3.5 space-y-3"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xs font-semibold text-[#f5efe8] tracking-wide">
-                Áudio & Acessibilidade
-              </h3>
-              <button
-                type="button"
-                aria-pressed={preferences.muted}
-                onClick={() => onUpdatePreferences({ muted: !preferences.muted })}
-                className={`min-h-[32px] px-2.5 rounded border text-[11px] font-semibold transition-colors ${
-                  preferences.muted
-                    ? 'border-[#e11d48] bg-[#2a0c16] text-[#fda4af]'
-                    : 'border-[#3a2c40] bg-[#1d1728] text-[#e5dce2] hover:border-[#6e404e]'
-                }`}
-              >
-                {preferences.muted ? 'Silenciado' : 'Som Ativo'}
-              </button>
-            </div>
-
-            <div className="space-y-2">
-              <div>
-                <div className="flex items-center justify-between text-[11px] text-[#cfc2cb]">
-                  <label htmlFor="pref-music-vol">Volume da Música</label>
-                  <span className="font-mono-num text-[#f5efe8]">{musicPct}%</span>
-                </div>
-                <input
-                  id="pref-music-vol"
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={5}
-                  value={musicPct}
-                  disabled={preferences.muted}
-                  onChange={(e) =>
-                    onUpdatePreferences({ musicVolume: Number(e.target.value) / 100 })
-                  }
-                  className="game-slider disabled:opacity-45"
-                />
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between text-[11px] text-[#cfc2cb]">
-                  <label htmlFor="pref-sfx-vol">Volume dos Efeitos</label>
-                  <span className="font-mono-num text-[#f5efe8]">{sfxPct}%</span>
-                </div>
-                <input
-                  id="pref-sfx-vol"
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={5}
-                  value={sfxPct}
-                  disabled={preferences.muted}
-                  onChange={(e) =>
-                    onUpdatePreferences({ sfxVolume: Number(e.target.value) / 100 })
-                  }
-                  className="game-slider disabled:opacity-45"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-              <button
-                type="button"
-                aria-pressed={effectiveReducedMotion}
-                onClick={cycleReducedMotion}
-                className={`min-h-[40px] rounded border px-2 py-1.5 text-left transition-colors ${
-                  effectiveReducedMotion
-                    ? 'border-[#38bdf8] bg-[#102130] text-[#e0f2fe]'
-                    : 'border-[#2f2538] bg-[#191423] text-[#d5c8d1] hover:border-[#553e5c]'
-                }`}
-              >
-                <div className="text-[10px] text-[#a798a3] leading-tight">Movimento</div>
-                <div className="text-[11px] font-semibold leading-tight mt-0.5">
-                  {getReducedMotionLabel(preferences.reducedMotion, effectiveReducedMotion)}
-                </div>
-              </button>
-
-              <button
-                type="button"
-                aria-pressed={preferences.visualCues}
-                onClick={() => onUpdatePreferences({ visualCues: !preferences.visualCues })}
-                className={`min-h-[40px] rounded border px-2 py-1.5 text-left transition-colors ${
-                  preferences.visualCues
-                    ? 'border-[#10b981] bg-[#0e221c] text-[#d1fae5]'
-                    : 'border-[#2f2538] bg-[#191423] text-[#d5c8d1] hover:border-[#553e5c]'
-                }`}
-              >
-                <div className="text-[10px] text-[#a798a3] leading-tight">Sinais Visuais</div>
-                <div className="text-[11px] font-semibold leading-tight mt-0.5">
-                  {preferences.visualCues ? 'Ativos' : 'Desligados'}
-                </div>
-              </button>
-
-              <button
-                type="button"
-                aria-pressed={preferences.largeText}
-                onClick={() => onUpdatePreferences({ largeText: !preferences.largeText })}
-                className={`min-h-[40px] rounded border px-2 py-1.5 text-left transition-colors ${
-                  preferences.largeText
-                    ? 'border-[#f59e0b] bg-[#24190c] text-[#fef3c7]'
-                    : 'border-[#2f2538] bg-[#191423] text-[#d5c8d1] hover:border-[#553e5c]'
-                }`}
-              >
-                <div className="text-[10px] text-[#a798a3] leading-tight">Texto</div>
-                <div className="text-[11px] font-semibold leading-tight mt-0.5">
-                  {preferences.largeText ? 'Maior' : 'Padrão'}
-                </div>
-              </button>
-            </div>
-          </section>
-
-          <button
-            type="button"
-            onClick={onToggleGraphicsQuality}
-            aria-label={`Alternar qualidade gráfica (atual: ${qualityPreset.label})`}
-            className="min-h-[46px] w-full rounded-md border border-[#3a2c40] bg-[#17121f] hover:bg-[#221b2e] px-3.5 py-2 text-left transition-colors"
-          >
-            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[#f2ece4]">
-              <span>Qualidade Gráfica</span>
-              <span
-                className={`font-mono-num text-[11px] ${
-                  graphicsQuality === 'high' ? 'text-[#93c5fd]' : 'text-[#6ee7b7]'
-                }`}
-              >
-                {qualityPreset.label}
-              </span>
-            </div>
-            <div className="text-[10px] text-[#a99ba6] mt-0.5 leading-snug">
-              {qualityPreset.description}
-            </div>
-          </button>
+          <AudioAccessibilitySection
+            idPrefix="pref"
+            graphicsQuality={graphicsQuality}
+            preferences={preferences}
+            effectiveReducedMotion={effectiveReducedMotion}
+            onUpdatePreferences={onUpdatePreferences}
+            onToggleGraphicsQuality={onToggleGraphicsQuality}
+          />
           <div className="grid grid-cols-2 gap-2.5">
             <button
               type="button"
@@ -855,20 +1232,66 @@ export const PauseModal: React.FC<PauseModalProps> = ({
               {updateFeedback}
             </p>
           )}
-          <button
-            type="button"
-            onClick={onRestart}
-            className="min-h-[44px] w-full rounded-md border border-[#3a2c40] bg-[#17121f] hover:bg-[#221b2e] text-sm font-semibold text-[#f2ece4]"
-          >
-            Reiniciar Campanha
-          </button>
-          <button
-            type="button"
-            onClick={onReturnTitle}
-            className="min-h-[44px] w-full rounded-md text-xs font-medium text-[#b8abb4] hover:text-white"
-          >
-            Voltar ao Menu Principal
-          </button>
+          {confirmingRestart ? (
+            <div
+              ref={restartConfirmRef}
+              className="rounded-md border border-[#9f1239] bg-[#210c14] p-3 space-y-2"
+            >
+              <p className="text-xs text-[#fecdd3] text-center leading-snug">
+                Reiniciar do Capítulo 1? O progresso salvo atual será substituído.
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmingRestart(false)}
+                  className="min-h-[42px] rounded-md border border-[#3a2c40] bg-[#17121f] hover:bg-[#221b2e] text-xs font-semibold text-[#f2ece4]"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmingRestart(false);
+                    onRestart();
+                  }}
+                  className="min-h-[42px] rounded-md bg-[#dc2626] hover:bg-[#b91c1c] text-xs font-semibold text-white"
+                >
+                  Confirmar Reinício
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmingRestart(true)}
+              className="min-h-[44px] w-full rounded-md border border-[#3a2c40] bg-[#17121f] hover:bg-[#221b2e] text-sm font-semibold text-[#f2ece4]"
+            >
+              Reiniciar Campanha
+            </button>
+          )}
+          <div className="grid grid-cols-3 gap-1.5">
+            <button
+              type="button"
+              onClick={onOpenCredits}
+              className="min-h-[44px] w-full rounded-md text-xs font-medium text-[#b8abb4] hover:text-white"
+            >
+              Créditos
+            </button>
+            <button
+              type="button"
+              onClick={onOpenPrivacy}
+              className="min-h-[44px] w-full rounded-md text-xs font-medium text-[#b8abb4] hover:text-white"
+            >
+              Privacidade
+            </button>
+            <button
+              type="button"
+              onClick={onReturnTitle}
+              className="min-h-[44px] w-full rounded-md text-xs font-medium text-[#b8abb4] hover:text-white"
+            >
+              Menu Principal
+            </button>
+          </div>
         </div>
       </div>
     </div>

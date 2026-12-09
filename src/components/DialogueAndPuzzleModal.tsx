@@ -1,6 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { synthAudio } from '../game/audio';
 import { getPortraitDataUrl } from '../game/pixelArt';
+import {
+  type DialogueSpeed,
+  getDialogueCharsPerSecond,
+  getDialogueSpeedLabel,
+} from '../game/preferences';
 import { validatePuzzleAnswer } from '../game/rules';
 import { DIALOGUES, LORE_DOCUMENTS } from '../game/story';
 import type { PuzzleId } from '../game/types';
@@ -22,31 +27,79 @@ const PUZZLE_CLUE_DOC: Record<PuzzleId, { docId: string; missingTip: string }> =
 
 interface DialogueModalProps {
   dialogueId: string;
+  dialogueSpeed?: DialogueSpeed;
+  reducedMotion?: boolean;
+  paused?: boolean;
+  onCycleDialogueSpeed?: () => void;
+  onPause?: () => void;
   onComplete: (dialogueId: string) => void;
 }
 
-export const DialogueModal: React.FC<DialogueModalProps> = ({ dialogueId, onComplete }) => {
+export const DialogueModal: React.FC<DialogueModalProps> = ({
+  dialogueId,
+  dialogueSpeed = 'normal',
+  reducedMotion = false,
+  paused = false,
+  onCycleDialogueSpeed,
+  onPause,
+  onComplete,
+}) => {
   const seq = DIALOGUES[dialogueId];
   const [lineIdx, setLineIdx] = useState(0);
+  const fullText = seq?.lines[lineIdx]?.text ?? '';
+  const charsPerSec = getDialogueCharsPerSecond(dialogueSpeed, reducedMotion);
+  const [visibleChars, setVisibleChars] = useState<number>(() =>
+    Number.isFinite(charsPerSec) ? 0 : fullText.length
+  );
 
   useEffect(() => {
     setLineIdx(0);
   }, [dialogueId]);
 
+  useEffect(() => {
+    if (!seq) return;
+    if (!Number.isFinite(charsPerSec)) {
+      setVisibleChars(fullText.length);
+      return;
+    }
+    setVisibleChars(0);
+  }, [dialogueId, lineIdx, fullText.length, charsPerSec, seq]);
+
+  useEffect(() => {
+    if (!seq || paused || !Number.isFinite(charsPerSec)) return;
+    if (visibleChars >= fullText.length) return;
+    const stepMs = Math.max(12, Math.round(1000 / charsPerSec));
+    const timer = window.setInterval(() => {
+      setVisibleChars((prev) => {
+        if (prev + 1 >= fullText.length) {
+          window.clearInterval(timer);
+          return fullText.length;
+        }
+        return prev + 1;
+      });
+    }, stepMs);
+    return () => window.clearInterval(timer);
+  }, [seq, paused, charsPerSec, visibleChars, fullText.length]);
+
+  const isRevealing = visibleChars < fullText.length;
   const isLast = seq ? lineIdx >= seq.lines.length - 1 : true;
 
   const handleNext = useCallback(() => {
     if (!seq) return;
+    if (isRevealing) {
+      setVisibleChars(fullText.length);
+      return;
+    }
     synthAudio.playSfx('menu_select');
     if (isLast) {
       onComplete(dialogueId);
     } else {
       setLineIdx((prev) => prev + 1);
     }
-  }, [seq, isLast, onComplete, dialogueId]);
+  }, [seq, isRevealing, fullText.length, isLast, onComplete, dialogueId]);
 
   useEffect(() => {
-    if (!seq) return;
+    if (!seq || paused) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
       if (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyE') {
@@ -57,10 +110,11 @@ export const DialogueModal: React.FC<DialogueModalProps> = ({ dialogueId, onComp
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [seq, handleNext]);
+  }, [seq, paused, handleNext]);
 
   if (!seq) return null;
   const line = seq.lines[lineIdx];
+  const shownText = isRevealing ? fullText.slice(0, visibleChars) : fullText;
 
   return (
     <div
@@ -71,7 +125,7 @@ export const DialogueModal: React.FC<DialogueModalProps> = ({ dialogueId, onComp
       aria-label={seq.title}
     >
       <div
-        className="w-full max-w-2xl max-h-[85vh] overflow-y-auto game-scroll rounded-lg border border-[#7f1d1d] p-4 sm:p-5 shadow-2xl shadow-black"
+        className="w-full max-w-2xl max-h-[82vh] overflow-y-auto game-scroll rounded-lg border border-[#7f1d1d] p-4 sm:p-5 shadow-2xl shadow-black"
         style={{ backgroundColor: '#100c14' }}
       >
         <div className="flex items-start gap-3 sm:gap-4">
@@ -81,24 +135,53 @@ export const DialogueModal: React.FC<DialogueModalProps> = ({ dialogueId, onComp
             className="h-14 w-14 sm:h-20 sm:w-20 shrink-0 rounded-md border border-[#5c1c2a] pixel-canvas object-cover"
           />
           <div className="flex-1 min-w-0">
-            <div className="flex items-baseline justify-between gap-2 mb-1.5">
-              <h2 className="font-display text-base sm:text-lg font-bold text-[#fca5a5]">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 mb-1.5">
+              <h2 className="font-display text-base sm:text-lg font-bold text-[#fca5a5] break-words">
                 {line.speaker}
               </h2>
-              <span className="font-mono-num text-xs text-[#9c8c94]">
+              <span className="font-mono-num text-xs text-[#b8a7b0] shrink-0">
                 {lineIdx + 1}/{seq.lines.length}
               </span>
             </div>
-            <p className="text-sm sm:text-[15px] leading-relaxed text-[#f2ece4] min-h-[48px] a11y-readable">
-              {line.text}
+            <p
+              onClick={isRevealing ? handleNext : undefined}
+              className="text-sm sm:text-[15px] leading-relaxed text-[#f2ece4] min-h-[54px] break-words a11y-readable"
+            >
+              {shownText}
             </p>
-            <div className="mt-3 sm:mt-4 flex justify-end">
+            <div className="mt-3 sm:mt-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                {onCycleDialogueSpeed && (
+                  <button
+                    type="button"
+                    onClick={onCycleDialogueSpeed}
+                    aria-label={`Velocidade do diálogo: ${getDialogueSpeedLabel(dialogueSpeed)}`}
+                    className="min-h-[38px] px-2.5 py-1 rounded-md border border-[#3a2c40] bg-[#17121f] hover:bg-[#221b2e] text-[11px] font-medium text-[#d6c9d2] transition-colors whitespace-nowrap"
+                  >
+                    Texto: {getDialogueSpeedLabel(dialogueSpeed)}
+                  </button>
+                )}
+                {onPause && (
+                  <button
+                    type="button"
+                    onClick={onPause}
+                    aria-label="Pausar durante o diálogo"
+                    className="min-h-[38px] px-2.5 py-1 rounded-md border border-[#3a2c40] bg-[#17121f] hover:bg-[#221b2e] text-[11px] font-medium text-[#d6c9d2] transition-colors whitespace-nowrap"
+                  >
+                    Pausar
+                  </button>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={handleNext}
                 className="min-h-[44px] px-5 py-2 rounded-md bg-[#dc2626] hover:bg-[#b91c1c] text-white text-sm font-semibold transition-colors whitespace-nowrap"
               >
-                {isLast ? 'Concluir Diálogo [Enter]' : 'Continuar [Enter]'}
+                {isRevealing
+                  ? 'Mostrar Tudo [Enter]'
+                  : isLast
+                  ? 'Concluir Diálogo [Enter]'
+                  : 'Continuar [Enter]'}
               </button>
             </div>
           </div>
@@ -183,6 +266,11 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
 }) => {
   const [seq, setSeq] = useState<string[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSeq([]);
+    setErrorMsg(null);
+  }, [puzzleId]);
 
   const clueMeta = PUZZLE_CLUE_DOC[puzzleId];
   const hasClueDoc = clueMeta ? collectedDocuments.includes(clueMeta.docId) : false;

@@ -408,6 +408,9 @@ export function getActiveObjectiveText(
   defeatedBosses: string[],
   collectedDocs: string[]
 ): { chapter: number; text: string } {
+  if (defeatedBosses.includes('vecna') || flags.vecna_defeated) {
+    return { chapter: 7, text: 'Fenda selada — Hawkins está salva!' };
+  }
   const quests = buildQuests(flags, solvedPuzzles, defeatedBosses, collectedDocs).filter(
     (q) => q.type === 'main'
   );
@@ -418,6 +421,57 @@ export function getActiveObjectiveText(
     }
   }
   return { chapter: 7, text: 'Fenda selada — Hawkins está salva!' };
+}
+
+/**
+ * Derives the synchronized campaign chapter from milestones and active objective so
+ * save.chapter never lags behind out-of-order boss defeats, anchors, or puzzle solves.
+ */
+export function computeCampaignChapter(
+  flags: Record<string, boolean>,
+  solvedPuzzles: string[],
+  defeatedBosses: string[],
+  collectedDocs: string[],
+  currentChapter = 1
+): number {
+  const anchorsCount =
+    (flags.anchor_1 ? 1 : 0) + (flags.anchor_2 ? 1 : 0) + (flags.anchor_3 ? 1 : 0);
+
+  let milestoneChapter = 1;
+  if (defeatedBosses.includes('vecna') || flags.vecna_defeated || anchorsCount >= 3 || flags.vecna_intro_seen) {
+    milestoneChapter = 7;
+  } else if (defeatedBosses.includes('alpha_demogorgon') || flags.alpha_demogorgon_defeated) {
+    milestoneChapter = 6;
+  } else if (solvedPuzzles.includes('lab_terminal') || flags.lab_terminal_solved) {
+    milestoneChapter = 5;
+  } else if (
+    solvedPuzzles.includes('creel_clock') ||
+    flags.creel_clock_solved ||
+    flags.met_hopper
+  ) {
+    milestoneChapter = 4;
+  } else if (
+    solvedPuzzles.includes('school_lock') ||
+    flags.school_lock_solved ||
+    flags.heard_creel_whisper
+  ) {
+    milestoneChapter = 3;
+  } else if (flags.met_robin) {
+    milestoneChapter = 2;
+  }
+
+  const objectiveChapter = getActiveObjectiveText(
+    flags,
+    solvedPuzzles,
+    defeatedBosses,
+    collectedDocs
+  ).chapter;
+
+  const clampedCurrent = Number.isFinite(currentChapter)
+    ? Math.max(1, Math.min(7, Math.round(currentChapter)))
+    : 1;
+
+  return Math.max(clampedCurrent, milestoneChapter, objectiveChapter);
 }
 
 export interface ObjectiveGuidance {
@@ -488,30 +542,48 @@ export function computeObjectiveGuidance(
   let targetInteractableId: string | null = null;
   let targetEnemyKind: string | null = null;
 
+  const schoolSolved = solvedPuzzles.includes('school_lock') || !!flags.school_lock_solved;
+  const creelSolved = solvedPuzzles.includes('creel_clock') || !!flags.creel_clock_solved;
+  const labSolved = solvedPuzzles.includes('lab_terminal') || !!flags.lab_terminal_solved;
+  const alphaDefeated =
+    defeatedBosses.includes('alpha_demogorgon') || !!flags.alpha_demogorgon_defeated;
+  const vecnaDefeated = defeatedBosses.includes('vecna') || !!flags.vecna_defeated;
+
+  if (vecnaDefeated) {
+    return {
+      chapter: 7,
+      text: active.text,
+      targetMap: currentMap,
+      routeHint: null,
+      targetWorldPos: null,
+      targetLabel: null,
+    };
+  }
+
   if (!flags.met_robin) {
     targetMap = 'hawkins';
     targetInteractableId = 'npc_robin';
   } else if (!collectedDocuments.includes('doc_counselor_notes')) {
     targetMap = 'school';
     targetInteractableId = 'doc_school_notes';
-  } else if (!solvedPuzzles.includes('school_lock')) {
+  } else if (!schoolSolved) {
     targetMap = 'school';
     targetInteractableId = 'puz_school_lock';
   } else if (!collectedDocuments.includes('doc_creel_diary')) {
     targetMap = 'creel_house';
     targetInteractableId = 'doc_creel';
-  } else if (!solvedPuzzles.includes('creel_clock')) {
+  } else if (!creelSolved) {
     targetMap = 'creel_house';
     targetInteractableId = 'puz_creel_clock';
   } else if (!flags.met_hopper) {
     targetMap = 'lab';
     targetInteractableId = 'npc_hopper';
-  } else if (!solvedPuzzles.includes('lab_terminal')) {
+  } else if (!labSolved) {
     targetMap = 'lab';
     targetInteractableId = collectedDocuments.includes('doc_nina_dossier')
       ? 'puz_lab_nina'
       : 'doc_lab_001';
-  } else if (!defeatedBosses.includes('alpha_demogorgon')) {
+  } else if (!alphaDefeated) {
     targetMap = 'underground';
     targetEnemyKind = 'alpha_demogorgon';
   } else if (!flags.anchor_1 || !flags.anchor_2 || !flags.anchor_3) {
@@ -521,18 +593,9 @@ export function computeObjectiveGuidance(
       : !flags.anchor_2
       ? 'anchor_2'
       : 'anchor_3';
-  } else if (!defeatedBosses.includes('vecna')) {
+  } else {
     targetMap = 'upside_down';
     targetEnemyKind = 'vecna';
-  } else {
-    return {
-      chapter: 7,
-      text: active.text,
-      targetMap: currentMap,
-      routeHint: null,
-      targetWorldPos: null,
-      targetLabel: null,
-    };
   }
 
   if (currentMap !== targetMap) {

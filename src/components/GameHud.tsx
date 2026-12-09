@@ -18,6 +18,7 @@ interface GameHudProps {
   hud: HudSnapshot;
   muted: boolean;
   soundCue: VisualSoundCue | null;
+  notice?: { text: string; tone: 'info' | 'warning' | 'success' } | null;
   onToggleMute: () => void;
   onOpenInventory: () => void;
   onOpenCharacters: () => void;
@@ -35,6 +36,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   hud,
   muted,
   soundCue,
+  notice,
   onToggleMute,
   onOpenInventory,
   onOpenCharacters,
@@ -205,6 +207,27 @@ export const GameHud: React.FC<GameHudProps> = ({
             <div className="h-1 w-full bg-[#1c1a26] overflow-hidden">
               <div className="h-full bg-[#fbbf24]" style={{ width: `${xpPct}%` }} />
             </div>
+
+            {/* Active Combat Buff / Curse Micro-tags */}
+            {(hud.shieldActive || hud.speedBuffActive || hud.curseActive) && (
+              <div className="mt-1 flex flex-wrap items-center gap-1" data-testid="hud-status-effects">
+                {hud.shieldActive && (
+                  <span className="rounded-sm border border-[#f59e0b]/80 bg-[#451a03]/90 px-1 py-[1px] font-mono-num text-[8px] font-bold tracking-wider text-[#fde68a]">
+                    ESCUDO
+                  </span>
+                )}
+                {hud.speedBuffActive && (
+                  <span className="rounded-sm border border-[#fb7185]/80 bg-[#4c0519]/90 px-1 py-[1px] font-mono-num text-[8px] font-bold tracking-wider text-[#fecdd3]">
+                    TURBO
+                  </span>
+                )}
+                {hud.curseActive && (
+                  <span className="rounded-sm border border-[#ef4444] bg-[#450a0a]/95 px-1 py-[1px] font-mono-num text-[8px] font-bold tracking-wider text-[#fecaca]">
+                    TRANSE
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -212,20 +235,28 @@ export const GameHud: React.FC<GameHudProps> = ({
         <div className="hidden md:flex flex-col items-center max-w-md px-3">
           {hud.activeBoss ? (
             <div
-              className="w-[340px] rounded-md border border-[#9f1239] px-3.5 py-2 shadow-lg shadow-black/80"
+              className={`w-[340px] rounded-md border px-3.5 py-2 shadow-lg shadow-black/80 ${
+                hud.activeBoss.shielded ? 'border-[#a855f7]' : 'border-[#9f1239]'
+              }`}
               style={{ backgroundColor: 'rgba(18, 7, 13, 0.92)' }}
             >
               <div className="flex items-baseline justify-between text-xs mb-1">
                 <span className="font-display font-bold text-[#ffe4e6] tracking-wide">
                   {hud.activeBoss.name}
                 </span>
-                <span className="font-mono-num text-[11px] text-[#fda4af]">
+                <span
+                  className={`font-mono-num text-[11px] ${
+                    hud.activeBoss.shielded ? 'text-[#d8b4fe]' : 'text-[#fda4af]'
+                  }`}
+                >
                   Fase {hud.activeBoss.phase} {hud.activeBoss.shielded ? '· Escudo Ativo' : ''}
                 </span>
               </div>
               <div className="h-3 w-full bg-[#240a14] border border-[#7f1d1d] overflow-hidden">
                 <div
-                  className="h-full bg-[#e11d48] transition-all duration-100"
+                  className={`h-full transition-all duration-100 ${
+                    hud.activeBoss.shielded ? 'bg-[#a855f7]' : 'bg-[#e11d48]'
+                  }`}
                   style={{
                     width: `${Math.max(0, (hud.activeBoss.hp / Math.max(1, hud.activeBoss.maxHp)) * 100)}%`,
                   }}
@@ -419,16 +450,25 @@ export const GameHud: React.FC<GameHudProps> = ({
       <div className="md:hidden mt-1 flex justify-center">
         {hud.activeBoss ? (
           <div
-            className="w-full max-w-[300px] rounded border border-[#9f1239] px-2.5 py-1"
+            className={`w-full max-w-[300px] rounded border px-2.5 py-1 ${
+              hud.activeBoss.shielded ? 'border-[#a855f7]' : 'border-[#9f1239]'
+            }`}
             style={{ backgroundColor: 'rgba(18, 7, 13, 0.9)' }}
           >
             <div className="flex justify-between text-[10px] font-semibold text-[#ffe4e6] mb-0.5">
-              <span>{hud.activeBoss.name}</span>
-              <span className="font-mono-num">Fase {hud.activeBoss.phase}</span>
+              <span className="truncate">{hud.activeBoss.name}</span>
+              <span
+                className={`font-mono-num shrink-0 ml-1 ${
+                  hud.activeBoss.shielded ? 'text-[#d8b4fe]' : 'text-[#fda4af]'
+                }`}
+              >
+                Fase {hud.activeBoss.phase}
+                {hud.activeBoss.shielded ? ' · Escudo' : ''}
+              </span>
             </div>
             <div className="h-2 w-full bg-[#240a14] overflow-hidden">
               <div
-                className="h-full bg-[#e11d48]"
+                className={`h-full ${hud.activeBoss.shielded ? 'bg-[#a855f7]' : 'bg-[#e11d48]'}`}
                 style={{
                   width: `${Math.max(0, (hud.activeBoss.hp / Math.max(1, hud.activeBoss.maxHp)) * 100)}%`,
                 }}
@@ -453,8 +493,8 @@ export const GameHud: React.FC<GameHudProps> = ({
       </div>
 
       {/* Accessible Visual Sound Cue (live caption for critical audio signals) */}
-      <div className="mt-1.5 flex justify-center min-h-[24px]" aria-live="polite" aria-atomic="true">
-        {soundCue && (
+      {soundCue && (
+        <div className="mt-1.5 flex justify-center" aria-live="polite" aria-atomic="true">
           <div
             role="status"
             data-testid="visual-sound-cue"
@@ -472,8 +512,27 @@ export const GameHud: React.FC<GameHudProps> = ({
             <span aria-hidden="true">♪</span>
             <span>{soundCue.label}</span>
           </div>
-        )}
-      </div>
+        </div>
+      )}
+
+      {/* Transient World Notification Toast (in flow so it never overlaps mobile boss bar or cues) */}
+      {notice && (
+        <div className="mt-1.5 flex justify-center px-2" aria-live="polite">
+          <div
+            data-testid="hud-toast"
+            className={`rounded-md border px-3.5 py-1.5 text-xs font-semibold shadow-lg shadow-black/80 text-center max-w-[92vw] sm:max-w-md a11y-readable-sm ${
+              notice.tone === 'success'
+                ? 'border-[#10b981] text-[#d1fae5]'
+                : notice.tone === 'warning'
+                ? 'border-[#f59e0b] text-[#fef3c7]'
+                : 'border-[#7f1d1d] text-[#f5efe8]'
+            }`}
+            style={{ backgroundColor: 'rgba(13, 10, 18, 0.94)' }}
+          >
+            {notice.text}
+          </div>
+        </div>
+      )}
 
       {/* Spacer keeping central playfield 100% open */}
       <div className="flex-1" />
@@ -565,33 +624,43 @@ export const GameHud: React.FC<GameHudProps> = ({
               type="button"
               tabIndex={-1}
               onClick={blurAndCall(onDodge, 12)}
-              aria-label="Esquivar"
-              className="flex h-[46px] w-[46px] sm:h-[54px] sm:w-[54px] [@media(max-height:440px)]:h-[44px] [@media(max-height:440px)]:w-[44px] flex-col items-center justify-center rounded-full border-2 border-[#38bdf8] text-[#e0f2fe] shadow-lg shadow-black/80 active:scale-90 transition-transform touch-manipulation"
+              aria-label="Esquivar (18 de energia)"
+              title="Esquivar · Custo: 18 EN [Shift]"
+              className={`flex h-[46px] w-[46px] sm:h-[54px] sm:w-[54px] [@media(max-height:440px)]:h-[44px] [@media(max-height:440px)]:w-[44px] flex-col items-center justify-center rounded-full border-2 shadow-lg shadow-black/80 active:scale-90 transition-transform touch-manipulation ${
+                hud.dodgeCooldown > 0 || hud.energy < 18
+                  ? 'border-[#334155] text-[#94a3b8]'
+                  : 'border-[#38bdf8] text-[#e0f2fe]'
+              }`}
               style={{ backgroundColor: 'rgba(12, 24, 38, 0.86)' }}
             >
               <span className="text-[10px] sm:text-[11px] [@media(max-height:440px)]:text-[10px] font-bold leading-none">
-                ESQ
+                {hud.dodgeCooldown > 0 ? `${hud.dodgeCooldown.toFixed(1)}s` : 'ESQ'}
               </span>
               <span className="hidden sm:inline [@media(max-height:440px)]:hidden font-mono-num text-[9px] text-[#7dd3fc] mt-0.5">
-                Shift
+                {hud.energy < 18 && hud.dodgeCooldown <= 0 ? '18EN' : 'Shift'}
               </span>
             </button>
 
-            {/* Special Ability Button with live Cooldown */}
+            {/* Special Ability Button with live Cooldown & Energy Readiness */}
             <button
               type="button"
               tabIndex={-1}
               onClick={blurAndCall(onSpecial, 20)}
-              aria-label={`Habilidade Especial: ${charDef.specialName}`}
+              aria-label={`Habilidade Especial: ${charDef.specialName} (${hud.specialEnergyCost} de energia)`}
+              title={`${charDef.specialName} · Custo: ${hud.specialEnergyCost} EN [Q]`}
               className={`flex h-[52px] w-[52px] sm:h-[60px] sm:w-[60px] [@media(max-height:440px)]:h-[48px] [@media(max-height:440px)]:w-[48px] flex-col items-center justify-center rounded-full border-2 shadow-lg shadow-black/80 active:scale-90 transition-transform touch-manipulation ${
-                hud.specialCooldown > 0
+                hud.specialCooldown > 0 || hud.energy < hud.specialEnergyCost
                   ? 'border-[#523b45] text-[#a3949c]'
                   : 'border-[#f59e0b] text-[#fef3c7]'
               }`}
               style={{ backgroundColor: 'rgba(28, 16, 12, 0.88)' }}
             >
               <span className="text-[10px] sm:text-[11px] [@media(max-height:440px)]:text-[10px] font-bold leading-none">
-                {hud.specialCooldown > 0 ? `${hud.specialCooldown.toFixed(1)}s` : 'ESP'}
+                {hud.specialCooldown > 0
+                  ? `${hud.specialCooldown.toFixed(1)}s`
+                  : hud.energy < hud.specialEnergyCost
+                  ? `${hud.specialEnergyCost}EN`
+                  : 'ESP'}
               </span>
               <span className="hidden sm:inline [@media(max-height:440px)]:hidden font-mono-num text-[9px] text-[#fcd34d] mt-0.5">
                 Q

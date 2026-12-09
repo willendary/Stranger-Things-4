@@ -1,5 +1,7 @@
 export type ReducedMotionMode = 'system' | 'on' | 'off';
 
+export type DialogueSpeed = 'normal' | 'fast' | 'instant';
+
 export type SoundCueTone = 'info' | 'warning' | 'danger' | 'success';
 
 export type SoundCueEvent =
@@ -12,7 +14,9 @@ export type SoundCueEvent =
   | 'boss_phase'
   | 'curse'
   | 'puzzle_ok'
-  | 'victory';
+  | 'victory'
+  | 'heal'
+  | 'item_pickup';
 
 export interface VisualSoundCue {
   id: number;
@@ -27,6 +31,7 @@ export interface UserPreferences {
   reducedMotion: ReducedMotionMode;
   largeText: boolean;
   visualCues: boolean;
+  dialogueSpeed: DialogueSpeed;
 }
 
 export const PREFERENCES_STORAGE_KEY = 'stranger_things_upside_down_prefs_v1';
@@ -38,6 +43,7 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   reducedMotion: 'system',
   largeText: false,
   visualCues: true,
+  dialogueSpeed: 'normal',
 };
 
 export function clampUnitVolume(value: unknown, fallback: number): number {
@@ -54,6 +60,29 @@ export function normalizeReducedMotionMode(value: unknown): ReducedMotionMode {
   return DEFAULT_USER_PREFERENCES.reducedMotion;
 }
 
+export function normalizeDialogueSpeed(value: unknown): DialogueSpeed {
+  if (value === 'normal' || value === 'fast' || value === 'instant') {
+    return value;
+  }
+  return DEFAULT_USER_PREFERENCES.dialogueSpeed;
+}
+
+export function getDialogueCharsPerSecond(
+  speed: DialogueSpeed,
+  reducedMotion: boolean
+): number {
+  if (reducedMotion || speed === 'instant') {
+    return Number.POSITIVE_INFINITY;
+  }
+  return speed === 'fast' ? 110 : 52;
+}
+
+export function getDialogueSpeedLabel(speed: DialogueSpeed): string {
+  if (speed === 'fast') return 'Rápida';
+  if (speed === 'instant') return 'Instantânea';
+  return 'Normal';
+}
+
 export function normalizeUserPreferences(raw: unknown): UserPreferences {
   if (!raw || typeof raw !== 'object') {
     return { ...DEFAULT_USER_PREFERENCES };
@@ -68,6 +97,7 @@ export function normalizeUserPreferences(raw: unknown): UserPreferences {
       typeof obj.largeText === 'boolean' ? obj.largeText : DEFAULT_USER_PREFERENCES.largeText,
     visualCues:
       typeof obj.visualCues === 'boolean' ? obj.visualCues : DEFAULT_USER_PREFERENCES.visualCues,
+    dialogueSpeed: normalizeDialogueSpeed(obj.dialogueSpeed),
   };
 }
 
@@ -87,15 +117,19 @@ export function getSystemPrefersReducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+function getBrowserLocalStorage(): Storage | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    return window.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function loadUserPreferences(
   storage?: Pick<Storage, 'getItem'> | null
 ): UserPreferences {
-  const store =
-    storage !== undefined
-      ? storage
-      : typeof window !== 'undefined'
-      ? window.localStorage
-      : null;
+  const store = storage !== undefined ? storage : getBrowserLocalStorage();
   if (!store) return { ...DEFAULT_USER_PREFERENCES };
   try {
     const raw = store.getItem(PREFERENCES_STORAGE_KEY);
@@ -110,12 +144,7 @@ export function saveUserPreferences(
   prefs: UserPreferences,
   storage?: Pick<Storage, 'setItem'> | null
 ): boolean {
-  const store =
-    storage !== undefined
-      ? storage
-      : typeof window !== 'undefined'
-      ? window.localStorage
-      : null;
+  const store = storage !== undefined ? storage : getBrowserLocalStorage();
   if (!store) return false;
   try {
     store.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify(normalizeUserPreferences(prefs)));
@@ -136,6 +165,8 @@ const SOUND_CUE_DESCRIPTIONS: Record<SoundCueEvent, { label: string; tone: Sound
   curse: { label: 'Maldição psíquica ativa', tone: 'warning' },
   puzzle_ok: { label: 'Mecanismo destravado', tone: 'success' },
   victory: { label: 'Fenda dimensional selada', tone: 'success' },
+  heal: { label: 'Saúde restaurada', tone: 'success' },
+  item_pickup: { label: 'Item obtido', tone: 'info' },
 };
 
 export function describeSoundCue(event: SoundCueEvent): { label: string; tone: SoundCueTone } {

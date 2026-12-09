@@ -1,10 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { shouldRunAudioScheduler, shouldThrottleSfx } from './audio';
 import {
   clampUnitVolume,
   DEFAULT_USER_PREFERENCES,
   describeSoundCue,
+  getDialogueCharsPerSecond,
+  getDialogueSpeedLabel,
   loadUserPreferences,
+  normalizeDialogueSpeed,
   normalizeUserPreferences,
   PREFERENCES_STORAGE_KEY,
   resolveReducedMotion,
@@ -30,6 +34,7 @@ test('normalizeUserPreferences returns safe defaults for null/malformed payloads
     reducedMotion: 'on',
     largeText: true,
     visualCues: false,
+    dialogueSpeed: 'fast',
   });
   assert.deepEqual(normalized, {
     musicVolume: 1,
@@ -38,7 +43,22 @@ test('normalizeUserPreferences returns safe defaults for null/malformed payloads
     reducedMotion: 'on',
     largeText: true,
     visualCues: false,
+    dialogueSpeed: 'fast',
   });
+});
+
+test('dialogue speed helpers normalize safely and respect reduced motion', () => {
+  assert.equal(normalizeDialogueSpeed('normal'), 'normal');
+  assert.equal(normalizeDialogueSpeed('fast'), 'fast');
+  assert.equal(normalizeDialogueSpeed('instant'), 'instant');
+  assert.equal(normalizeDialogueSpeed('hyper'), 'normal');
+
+  assert.ok(getDialogueCharsPerSecond('fast', false) > getDialogueCharsPerSecond('normal', false));
+  assert.equal(getDialogueCharsPerSecond('instant', false), Number.POSITIVE_INFINITY);
+  assert.equal(getDialogueCharsPerSecond('normal', true), Number.POSITIVE_INFINITY);
+  assert.equal(getDialogueSpeedLabel('normal'), 'Normal');
+  assert.equal(getDialogueSpeedLabel('fast'), 'Rápida');
+  assert.equal(getDialogueSpeedLabel('instant'), 'Instantânea');
 });
 
 test('resolveReducedMotion honors explicit overrides and falls back to system preference', () => {
@@ -67,22 +87,25 @@ test('loadUserPreferences and saveUserPreferences round-trip cleanly and handle 
       reducedMotion: 'on',
       largeText: true,
       visualCues: true,
+      dialogueSpeed: 'instant',
     },
     mockStorage
   );
   assert.equal(saved, true);
-  assert.equal(loadUserPreferences(mockStorage).musicVolume, 0.4);
-  assert.equal(loadUserPreferences(mockStorage).sfxVolume, 0.9);
-  assert.equal(loadUserPreferences(mockStorage).muted, true);
-  assert.equal(loadUserPreferences(mockStorage).reducedMotion, 'on');
-  assert.equal(loadUserPreferences(mockStorage).largeText, true);
+  const reloaded = loadUserPreferences(mockStorage);
+  assert.equal(reloaded.musicVolume, 0.4);
+  assert.equal(reloaded.sfxVolume, 0.9);
+  assert.equal(reloaded.muted, true);
+  assert.equal(reloaded.reducedMotion, 'on');
+  assert.equal(reloaded.largeText, true);
+  assert.equal(reloaded.dialogueSpeed, 'instant');
 
   // Corrupted JSON falls back cleanly
   bag.set(PREFERENCES_STORAGE_KEY, '{corrupt');
   assert.deepEqual(loadUserPreferences(mockStorage), DEFAULT_USER_PREFERENCES);
 });
 
-test('describeSoundCue maps audio events to readable Portuguese captions', () => {
+test('describeSoundCue maps audio events including heal and pickup to readable Portuguese captions', () => {
   const chime = describeSoundCue('clock_chime');
   assert.equal(chime.tone, 'danger');
   assert.match(chime.label, /Relógio Creel/i);
@@ -90,4 +113,104 @@ test('describeSoundCue maps audio events to readable Portuguese captions', () =>
   const portal = describeSoundCue('portal');
   assert.equal(portal.tone, 'info');
   assert.ok(portal.label.length > 4);
+
+  const heal = describeSoundCue('heal');
+  assert.equal(heal.tone, 'success');
+  assert.match(heal.label, /Saúde/i);
+
+  const itemPickup = describeSoundCue('item_pickup');
+  assert.equal(itemPickup.tone, 'info');
+  assert.ok(itemPickup.label.length > 4);
 });
+
+test('shouldThrottleSfx prevents same-frame multi-hit clipping while allowing sequential hits', () => {
+  assert.equal(shouldThrottleSfx('hit', 1.0, undefined), false);
+  assert.equal(shouldThrottleSfx('hit', 1.01, 1.0), true);
+  assert.equal(shouldThrottleSfx('hit', 1.06, 1.0), false);
+  assert.equal(shouldThrottleSfx('telegraph', 2.1, 2.0), true);
+  assert.equal(shouldThrottleSfx('telegraph', 2.25, 2.0), false);
+  assert.equal(shouldThrottleSfx('menu_select', 1.001, 1.0), false);
+});
+
+test('loadUserPreferences and saveUserPreferences survive SecurityError throwing storage safely', () => {
+  const throwingStorage = {
+    getItem: () => {
+      const err = new Error('The operation is insecure');
+      err.name = 'SecurityError';
+      throw err;
+    },
+    setItem: () => {
+      const err = new Error('The operation is insecure');
+      err.name = 'SecurityError';
+      throw err;
+    },
+  };
+
+  assert.deepEqual(loadUserPreferences(throwingStorage), DEFAULT_USER_PREFERENCES);
+  assert.equal(saveUserPreferences(DEFAULT_USER_PREFERENCES, throwingStorage), false);
+});
+
+test('shouldRunAudioScheduler stops idle timer wakeups when paused, muted, backgrounded, or silent', () => {
+  assert.equal(
+    shouldRunAudioScheduler({
+      hasContext: true,
+      muted: false,
+      paused: false,
+      backgroundSuspended: false,
+      musicVolume: 0.75,
+    }),
+    true
+  );
+  assert.equal(
+    shouldRunAudioScheduler({
+      hasContext: false,
+      muted: false,
+      paused: false,
+      backgroundSuspended: false,
+      musicVolume: 0.75,
+    }),
+    false
+  );
+  assert.equal(
+    shouldRunAudioScheduler({
+      hasContext: true,
+      muted: false,
+      paused: true,
+      backgroundSuspended: false,
+      musicVolume: 0.75,
+    }),
+    false
+  );
+  assert.equal(
+    shouldRunAudioScheduler({
+      hasContext: true,
+      muted: false,
+      paused: false,
+      backgroundSuspended: true,
+      musicVolume: 0.75,
+    }),
+    false
+  );
+  assert.equal(
+    shouldRunAudioScheduler({
+      hasContext: true,
+      muted: true,
+      paused: false,
+      backgroundSuspended: false,
+      musicVolume: 0.75,
+    }),
+    false
+  );
+  assert.equal(
+    shouldRunAudioScheduler({
+      hasContext: true,
+      muted: false,
+      paused: false,
+      backgroundSuspended: false,
+      musicVolume: 0,
+    }),
+    false
+  );
+});
+
+
