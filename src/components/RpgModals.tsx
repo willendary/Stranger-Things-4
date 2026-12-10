@@ -3,7 +3,21 @@ import { CHARACTER_ORDER, CHARACTERS } from '../game/characters';
 import { GAME_MAPS, WORLD_MAP_NODES } from '../game/maps';
 import { getPortraitDataUrl } from '../game/pixelArt';
 import { computeCharacterStats } from '../game/rules';
-import { buildQuests, LORE_DOCUMENTS } from '../game/story';
+import {
+  canCraftRecipe,
+  canUpgradeCharacterGear,
+  CRAFTING_RECIPES,
+  evaluateInvestigations,
+  evaluateSideQuests,
+  GEAR_TIER_ROMAN,
+  type GearSlot,
+  getGearUpgradeCost,
+  getInventoryItemQty,
+  getItemRarity,
+  ITEM_RARITY_META,
+  MAX_GEAR_TIER,
+} from '../game/rpgSystems';
+import { buildQuests, ITEM_CATALOG, LORE_DOCUMENTS } from '../game/story';
 import type { CharacterId, MapId, RunSummarySnapshot, SaveGameData } from '../game/types';
 import {
   type DialogueSpeed,
@@ -32,8 +46,16 @@ export const CharacterModal: React.FC<CharacterModalProps> = ({
   const [inspectId, setInspectId] = useState<CharacterId>(save.activeCharacter);
   const def = CHARACTERS[inspectId];
   const prog = save.characterProgress[inspectId];
-  const stats = computeCharacterStats(inspectId, prog, save.inventory);
+  const stats = computeCharacterStats(inspectId, prog, save.inventory, save.solvedInvestigations);
   const isActive = save.activeCharacter === inspectId;
+  const weaponTier = prog.weaponTier || 0;
+  const armorTier = prog.armorTier || 0;
+
+  const branches: Array<{ key: 'combate' | 'sobrevivencia' | 'especial'; label: string }> = [
+    { key: 'combate', label: 'Combate' },
+    { key: 'sobrevivencia', label: 'Sobrevivência' },
+    { key: 'especial', label: 'Especial' },
+  ];
 
   return (
     <div
@@ -53,7 +75,7 @@ export const CharacterModal: React.FC<CharacterModalProps> = ({
               Equipe de Hawkins · Árvore de Evolução
             </h2>
             <p className="text-xs text-[#b7a9b2]">
-              Troque de personagem a qualquer momento e invista Pontos de Habilidade.
+              Troque de personagem, desbloqueie habilidades Nível I &amp; II e acompanhe melhorias da Oficina.
             </p>
           </div>
           <button
@@ -87,7 +109,7 @@ export const CharacterModal: React.FC<CharacterModalProps> = ({
                   <img
                     src={getPortraitDataUrl(id)}
                     alt={c.name}
-                    className="h-11 w-11 shrink-0 rounded-sm pixel-canvas object-cover"
+                    className="h-11 w-11 shrink-0 rounded-sm object-cover"
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-1">
@@ -103,20 +125,21 @@ export const CharacterModal: React.FC<CharacterModalProps> = ({
             })}
           </div>
 
-          {/* Right: Stats + Skill Tree */}
-          <div className="lg:col-span-8 flex flex-col gap-5">
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#29202e] pb-4">
-              <div className="flex items-center gap-3.5">
+          {/* Right: Stats + 2-Tier Skill Tree */}
+          <div className="lg:col-span-8 flex flex-col gap-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-[#29202e] pb-4">
+              <div className="flex items-center gap-3.5 min-w-0 flex-1">
                 <img
                   src={getPortraitDataUrl(inspectId)}
                   alt={def.name}
-                  className="h-16 w-16 rounded-md border border-[#7f1d1d] pixel-canvas"
+                  className="h-16 w-16 shrink-0 rounded-md border border-[#7f1d1d] object-cover"
                 />
-                <div>
-                  <h3 className="font-display text-xl font-bold text-[#f7efe6]">{def.name}</h3>
+                <div className="min-w-0">
+                  <h3 className="font-display text-xl font-bold text-[#f7efe6] truncate">{def.name}</h3>
                   <div className="text-xs text-[#d6c2c8]">{def.role}</div>
                   <div className="text-xs text-[#9c8c96] mt-0.5 font-mono-num">
-                    XP {prog.xp}/{prog.xpToNext} · Pontos Disponíveis: {prog.skillPoints}
+                    XP {prog.xp}/{prog.xpToNext} · Pontos: {prog.skillPoints} · Forja Arma{' '}
+                    {GEAR_TIER_ROMAN[weaponTier]} / Armad. {GEAR_TIER_ROMAN[armorTier]}
                   </div>
                 </div>
               </div>
@@ -125,7 +148,7 @@ export const CharacterModal: React.FC<CharacterModalProps> = ({
                 type="button"
                 disabled={isActive}
                 onClick={() => onSelectCharacter(inspectId)}
-                className={`min-h-[44px] px-5 py-2 rounded-md text-sm font-semibold whitespace-nowrap ${
+                className={`min-h-[44px] px-4 py-2 shrink-0 rounded-md text-sm font-semibold whitespace-nowrap ${
                   isActive
                     ? 'bg-[#1f2937] text-[#9ca3af] cursor-default'
                     : 'bg-[#dc2626] hover:bg-[#b91c1c] text-white'
@@ -153,53 +176,99 @@ export const CharacterModal: React.FC<CharacterModalProps> = ({
             </div>
 
             {/* Special Ability Summary */}
-            <div className="rounded-md bg-[#1a1016] border border-[#4a1c28] p-3.5 text-xs">
+            <div className="rounded-md bg-[#1a1016] border border-[#4a1c28] p-3 text-xs">
               <div className="font-semibold text-[#fda4af] mb-1">
                 Habilidade Especial: {def.specialName} (Recarga {stats.specialCooldown}s)
               </div>
               <p className="text-[#dfd2d7]">{def.specialDesc}</p>
             </div>
 
-            {/* 3-Branch Skill Tree */}
+            {/* 3-Branch, 2-Tier Skill Tree */}
             <div>
-              <h4 className="text-sm font-semibold text-[#f5efe8] mb-2.5">
-                Árvore de Evolução ({prog.skillPoints} {prog.skillPoints === 1 ? 'ponto' : 'pontos'})
-              </h4>
+              <div className="flex items-baseline justify-between gap-2 mb-2.5">
+                <h4 className="text-sm font-semibold text-[#f5efe8]">
+                  Árvore de Evolução ({prog.skillPoints} {prog.skillPoints === 1 ? 'ponto' : 'pontos'})
+                </h4>
+                <span className="text-[11px] text-[#9c8c96]">
+                  Nível Máximo 30 · Maestria libera no Grau 2
+                </span>
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {def.skills.map((skill) => {
-                  const rank = prog.unlockedSkills[skill.id] || 0;
-                  const maxed = rank >= skill.maxRank;
-                  const canBuy = !maxed && prog.skillPoints >= skill.cost;
+                {branches.map((branch) => {
+                  const branchSkills = def.skills
+                    .filter((s) => s.branch === branch.key)
+                    .sort((a, b) => (a.tier || 1) - (b.tier || 1));
+
                   return (
-                    <div
-                      key={skill.id}
-                      className="flex flex-col justify-between rounded-md border border-[#302438] bg-[#14101c] p-3.5"
-                    >
-                      <div>
-                        <div className="flex items-baseline justify-between gap-2 mb-1">
-                          <span className="text-xs font-semibold text-[#f5efe8]">{skill.name}</span>
-                          <span className="font-mono-num text-[11px] text-[#fbbf24]">
-                            {rank}/{skill.maxRank}
-                          </span>
-                        </div>
-                        <p className="text-xs text-[#b5a7b0] leading-relaxed mb-3">
-                          {skill.description}
-                        </p>
+                    <div key={branch.key} className="flex flex-col gap-2">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-[#b5a7b0] px-0.5">
+                        {branch.label}
                       </div>
-                      <button
-                        type="button"
-                        disabled={!canBuy}
-                        onClick={() => onUnlockSkill(inspectId, skill.id)}
-                        className={`min-h-[40px] w-full rounded text-xs font-semibold transition-colors ${
-                          maxed
-                            ? 'bg-[#172820] text-[#6ee7b7] cursor-default'
-                            : canBuy
-                            ? 'bg-[#dc2626] hover:bg-[#b91c1c] text-white'
-                            : 'bg-[#1d1826] text-[#786b76] cursor-not-allowed'
-                        }`}
-                      >
-                        {maxed ? 'Nível Máximo' : `Evoluir (${skill.cost} pt)`}
-                      </button>
+                      {branchSkills.map((skill) => {
+                        const rank = prog.unlockedSkills[skill.id] || 0;
+                        const maxed = rank >= skill.maxRank;
+                        const reqNode = skill.requiresSkillId
+                          ? def.skills.find((s) => s.id === skill.requiresSkillId)
+                          : undefined;
+                        const reqRank = skill.requiresRank ?? 1;
+                        const currentReqRank = skill.requiresSkillId
+                          ? prog.unlockedSkills[skill.requiresSkillId] || 0
+                          : reqRank;
+                        const prereqMet = currentReqRank >= reqRank;
+                        const canBuy = prereqMet && !maxed && prog.skillPoints >= skill.cost;
+                        const isTier2 = (skill.tier || 1) === 2;
+
+                        return (
+                          <div
+                            key={skill.id}
+                            className={`flex flex-col justify-between rounded-md border p-3 ${
+                              isTier2
+                                ? prereqMet
+                                  ? 'border-[#5a3b2a] bg-[#19121a]'
+                                  : 'border-[#251e2c] bg-[#110e17] opacity-80'
+                                : 'border-[#302438] bg-[#14101c]'
+                            }`}
+                          >
+                            <div>
+                              <div className="flex items-baseline justify-between gap-2 mb-1">
+                                <span className="text-xs font-semibold text-[#f5efe8]">
+                                  {isTier2 ? '★ ' : ''}
+                                  {skill.name}
+                                </span>
+                                <span className="font-mono-num text-[11px] text-[#fbbf24] shrink-0">
+                                  {rank}/{skill.maxRank}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-[#b5a7b0] leading-relaxed mb-2.5">
+                                {skill.description}
+                              </p>
+                              {!prereqMet && reqNode && (
+                                <div className="text-[10px] text-[#f59e0b] mb-2">
+                                  Requer {reqNode.name} ({currentReqRank}/{reqRank})
+                                </div>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              disabled={!canBuy}
+                              onClick={() => onUnlockSkill(inspectId, skill.id)}
+                              className={`min-h-[38px] w-full rounded text-xs font-semibold transition-colors ${
+                                maxed
+                                  ? 'bg-[#172820] text-[#6ee7b7] cursor-default'
+                                  : canBuy
+                                  ? 'bg-[#dc2626] hover:bg-[#b91c1c] text-white'
+                                  : 'bg-[#1d1826] text-[#786b76] cursor-not-allowed'
+                              }`}
+                            >
+                              {maxed
+                                ? 'Nível Máximo'
+                                : !prereqMet
+                                ? 'Bloqueado'
+                                : `Evoluir (${skill.cost} pt)`}
+                            </button>
+                          </div>
+                        );
+                      })}
                     </div>
                   );
                 })}
@@ -213,23 +282,42 @@ export const CharacterModal: React.FC<CharacterModalProps> = ({
 };
 
 /* -------------------------------------------------------------------------- */
-/* 2. INVENTORY & LORE DOCUMENTS MODAL                                        */
+/* 2. INVENTORY, WORKSHOP & CLUE BOARD MODAL                                  */
 /* -------------------------------------------------------------------------- */
+export type InventoryModalTab = 'items' | 'workshop' | 'clues';
+
 interface InventoryModalProps {
   save: SaveGameData;
+  initialTab?: InventoryModalTab;
   onUseItem: (itemId: string) => void;
   onEquipItem: (itemId: string) => void;
+  onCraftRecipe: (recipeId: string) => void;
+  onUpgradeGear: (charId: CharacterId, slot: GearSlot) => void;
+  onSolveInvestigation: (investigationId: string) => void;
   onClose: () => void;
 }
 
 export const InventoryModal: React.FC<InventoryModalProps> = ({
   save,
+  initialTab = 'items',
   onUseItem,
   onEquipItem,
+  onCraftRecipe,
+  onUpgradeGear,
+  onSolveInvestigation,
   onClose,
 }) => {
-  const [tab, setTab] = useState<'items' | 'docs'>('items');
-  const activeProg = save.characterProgress[save.activeCharacter];
+  const [tab, setTab] = useState<InventoryModalTab>(initialTab);
+  const activeCharId = save.activeCharacter;
+  const activeProg = save.characterProgress[activeCharId];
+  const weaponTier = activeProg.weaponTier || 0;
+  const armorTier = activeProg.armorTier || 0;
+
+  const nonMaterialItems = save.inventory.filter((i) => i.category !== 'material');
+  const materialItems = save.inventory.filter((i) => i.category === 'material');
+  const investigations = evaluateInvestigations(save);
+  const readyInvestigationsCount = investigations.filter((i) => i.readyToSolve).length;
+  const solvedInvestigationsCount = investigations.filter((i) => i.solved).length;
 
   return (
     <div
@@ -237,74 +325,114 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
       style={{ backgroundColor: 'rgba(5, 4, 9, 0.84)' }}
       role="dialog"
       aria-modal="true"
-      aria-label="Inventário e Documentos"
+      aria-label="Inventário, Oficina e Mural de Pistas"
     >
       <div
-        className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-lg border border-[#612333] shadow-2xl shadow-black overflow-hidden"
+        className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-lg border border-[#612333] shadow-2xl shadow-black overflow-hidden"
         style={{ backgroundColor: '#0e0b13' }}
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2c1f2b] px-5 py-3.5">
-          <div className="flex items-center gap-2">
+        <div className="flex items-start sm:items-center justify-between gap-2 border-b border-[#2c1f2b] px-4 sm:px-5 py-3">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0 flex-1" role="tablist">
             <button
               type="button"
+              role="tab"
+              aria-selected={tab === 'items'}
               onClick={() => setTab('items')}
-              className={`min-h-[40px] px-4 rounded-md text-xs font-semibold ${
-                tab === 'items' ? 'bg-[#dc2626] text-white' : 'bg-[#1a1422] text-[#c7b9c2]'
+              className={`min-h-[38px] sm:min-h-[40px] px-2.5 sm:px-3.5 rounded-md text-[11px] sm:text-xs font-semibold transition-colors ${
+                tab === 'items' ? 'bg-[#dc2626] text-white' : 'bg-[#1a1422] text-[#c7b9c2] hover:bg-[#241c30]'
               }`}
             >
               Mochila ({save.inventory.length})
             </button>
             <button
               type="button"
-              onClick={() => setTab('docs')}
-              className={`min-h-[40px] px-4 rounded-md text-xs font-semibold ${
-                tab === 'docs' ? 'bg-[#dc2626] text-white' : 'bg-[#1a1422] text-[#c7b9c2]'
+              role="tab"
+              aria-selected={tab === 'workshop'}
+              onClick={() => setTab('workshop')}
+              className={`min-h-[38px] sm:min-h-[40px] px-2.5 sm:px-3.5 rounded-md text-[11px] sm:text-xs font-semibold transition-colors ${
+                tab === 'workshop'
+                  ? 'bg-[#dc2626] text-white'
+                  : 'bg-[#1a1422] text-[#c7b9c2] hover:bg-[#241c30]'
               }`}
             >
-              Documentos ({save.collectedDocuments.length}/{Object.keys(LORE_DOCUMENTS).length})
+              Oficina de Hawkins
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'clues'}
+              onClick={() => setTab('clues')}
+              className={`min-h-[38px] sm:min-h-[40px] px-2.5 sm:px-3.5 rounded-md text-[11px] sm:text-xs font-semibold transition-colors flex items-center gap-1.5 ${
+                tab === 'clues' ? 'bg-[#dc2626] text-white' : 'bg-[#1a1422] text-[#c7b9c2] hover:bg-[#241c30]'
+              }`}
+            >
+              <span>
+                Mural &amp; Docs ({solvedInvestigationsCount}/{investigations.length})
+              </span>
+              {readyInvestigationsCount > 0 && (
+                <span className="inline-block h-2 w-2 rounded-full bg-[#fbbf24]" aria-hidden="true" />
+              )}
             </button>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] px-4 rounded-md bg-[#241b29] hover:bg-[#33263b] text-xs font-semibold text-white"
+            className="min-h-[38px] sm:min-h-[40px] px-3 sm:px-4 shrink-0 rounded-md bg-[#241b29] hover:bg-[#33263b] text-xs font-semibold text-white"
           >
             Fechar
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto game-scroll p-5">
-          {tab === 'items' ? (
-            <div className="space-y-3">
-              <div className="text-xs text-[#b5a7b0] mb-3">
-                Equipado em {CHARACTERS[save.activeCharacter].name}: Arma{' '}
-                <span className="text-[#f5efe8] font-semibold">{activeProg.equippedWeapon}</span> ·
-                Acessório{' '}
-                <span className="text-[#f5efe8] font-semibold">{activeProg.equippedAccessory}</span>
+        <div className="flex-1 overflow-y-auto game-scroll p-4 sm:p-5">
+          {tab === 'items' && (
+            <div className="space-y-4">
+              <div className="rounded-md border border-[#2d2233] bg-[#14101b] px-3.5 py-2.5 text-xs text-[#b5a7b0] flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  Equipado em <span className="text-[#f5efe8] font-semibold">{CHARACTERS[activeCharId].name}</span>: Arma{' '}
+                  <span className="text-[#fde68a] font-semibold">
+                    {activeProg.equippedWeapon} ({GEAR_TIER_ROMAN[weaponTier]})
+                  </span>{' '}
+                  · Acessório{' '}
+                  <span className="text-[#f5efe8] font-semibold">{activeProg.equippedAccessory}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTab('workshop')}
+                  className="text-[11px] font-semibold text-[#fca5a5] hover:text-white underline underline-offset-2"
+                >
+                  Ir para Oficina →
+                </button>
               </div>
-              {save.inventory.length === 0 ? (
-                <p className="text-sm text-[#9c8c96] py-8 text-center">
-                  Sua mochila está vazia. Explore baús em Hawkins para encontrar suprimentos.
+
+              {nonMaterialItems.length === 0 ? (
+                <p className="text-sm text-[#9c8c96] py-6 text-center">
+                  Sem suprimentos ou equipamentos ainda. Explore baús ou crie itens na Oficina.
                 </p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {save.inventory.map((item) => {
+                  {nonMaterialItems.map((item) => {
                     const equipped =
                       item.name === activeProg.equippedWeapon ||
                       item.name === activeProg.equippedAccessory;
+                    const rarity = ITEM_RARITY_META[getItemRarity(item)];
                     return (
                       <div
                         key={item.id}
-                        className="flex flex-col justify-between rounded-md border border-[#2d2233] bg-[#15111d] p-3.5"
+                        className="flex flex-col justify-between rounded-md border bg-[#15111d] p-3.5"
+                        style={{ borderColor: rarity.borderColor }}
                       >
                         <div>
                           <div className="flex items-baseline justify-between gap-2 mb-1">
-                            <span className="text-sm font-semibold text-[#f5efe8]">
-                              {item.name}
-                            </span>
-                            <span className="font-mono-num text-xs text-[#fbbf24]">
-                              x{item.quantity}
-                            </span>
+                            <span className="text-sm font-semibold text-[#f5efe8]">{item.name}</span>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span
+                                className="text-[10px] font-semibold uppercase tracking-wider"
+                                style={{ color: rarity.textColor }}
+                              >
+                                {rarity.label}
+                              </span>
+                              <span className="font-mono-num text-xs text-[#fbbf24]">x{item.quantity}</span>
+                            </div>
                           </div>
                           <p className="text-xs text-[#b3a5ae] leading-relaxed mb-3">
                             {item.description}
@@ -343,38 +471,343 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                   })}
                 </div>
               )}
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {save.collectedDocuments.length === 0 ? (
-                <p className="text-sm text-[#9c8c96] py-8 text-center">
-                  Nenhum documento encontrado ainda. Fale com Robin em Hawkins ou explore a Escola e a Casa Creel.
-                </p>
-              ) : (
-                save.collectedDocuments.map((docId) => {
-                  const doc = LORE_DOCUMENTS[docId];
-                  if (!doc) return null;
-                  return (
-                    <article
-                      key={doc.id}
-                      className="rounded-md border border-[#3a2a33] bg-[#151018] p-4"
-                    >
-                      <div className="text-[11px] text-[#d6b38c] mb-0.5">
-                        {doc.location} · {doc.date}
-                      </div>
-                      <h3 className="font-display text-base font-bold text-[#f7efe6] mb-1.5">
-                        {doc.title}
-                      </h3>
-                      <p className="text-xs leading-relaxed text-[#d7cad0]">{doc.body}</p>
-                      {doc.hint && (
-                        <div className="mt-2.5 text-xs font-semibold text-[#fda4af]">
-                          {doc.hint}
+
+              {/* Workshop Materials Stock */}
+              <div className="pt-2 border-t border-[#29202f]">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#b7a9b2] mb-2.5">
+                  Materiais de Oficina ({materialItems.reduce((acc, m) => acc + m.quantity, 0)} unid.)
+                </h3>
+                {materialItems.length === 0 ? (
+                  <p className="text-xs text-[#8f808a]">
+                    Derrote criaturas e abra baús em Hawkins para coletar sucatas, pilhas, esporos e cristais.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    {materialItems.map((mat) => {
+                      const rarity = ITEM_RARITY_META[getItemRarity(mat)];
+                      return (
+                        <div
+                          key={mat.id}
+                          className="rounded-md border bg-[#120e19] p-3"
+                          style={{ borderColor: rarity.borderColor }}
+                        >
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="text-xs font-semibold text-[#f5efe8]">{mat.name}</span>
+                            <span className="font-mono-num text-xs font-bold text-[#93c5fd]">
+                              x{mat.quantity}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#a798a3] mt-1 leading-snug">
+                            {mat.description}
+                          </p>
                         </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {tab === 'workshop' && (
+            <div className="space-y-5">
+              {/* Material Stock Summary Strip */}
+              <div className="rounded-md border border-[#2d2233] bg-[#14101b] p-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-semibold text-[#f5efe8]">
+                  Bancada do Dustin · Estoque de Materiais
+                </div>
+                <div className="flex flex-wrap gap-3 text-[11px] font-mono-num text-[#d7cad2]">
+                  {(['scrap_metal', 'alkaline_battery', 'magnetic_tape', 'upside_spore', 'rift_crystal'] as const).map(
+                    (matId) => {
+                      const def = ITEM_CATALOG[matId];
+                      const qty = getInventoryItemQty(save.inventory, matId);
+                      return (
+                        <span key={matId} className={qty > 0 ? 'text-[#f5efe8]' : 'text-[#6c606a]'}>
+                          {def.name.split(' ')[0]}: <strong className="text-[#93c5fd]">{qty}</strong>
+                        </span>
+                      );
+                    }
+                  )}
+                </div>
+              </div>
+
+              {/* Equipment Forge (Weapon & Armor Tiers I -> V) */}
+              <div>
+                <h3 className="text-sm font-semibold text-[#f5efe8] mb-2">
+                  Forja de Melhorias — {CHARACTERS[activeCharId].name}
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {(
+                    [
+                      {
+                        slot: 'weapon' as GearSlot,
+                        title: `Arma: ${activeProg.equippedWeapon}`,
+                        tier: weaponTier,
+                        nextBonus: '+4 Ataque · +1,5% Crítico por nível',
+                      },
+                      {
+                        slot: 'armor' as GearSlot,
+                        title: 'Proteção de Campo',
+                        tier: armorTier,
+                        nextBonus: '+18 Vida Máxima · +2 Defesa por nível',
+                      },
+                    ] as const
+                  ).map((gear) => {
+                    const maxed = gear.tier >= MAX_GEAR_TIER;
+                    const cost = getGearUpgradeCost(gear.tier);
+                    const canUpgrade = canUpgradeCharacterGear(save, activeCharId, gear.slot);
+                    return (
+                      <div
+                        key={gear.slot}
+                        className="flex flex-col justify-between rounded-md border border-[#442d3e] bg-[#16111e] p-3.5"
+                      >
+                        <div>
+                          <div className="flex items-baseline justify-between gap-2 mb-1">
+                            <span className="text-xs font-bold text-[#f7efe6]">{gear.title}</span>
+                            <span className="font-mono-num text-xs font-bold text-[#fbbf24]">
+                              Nível {GEAR_TIER_ROMAN[gear.tier]}
+                              {!maxed ? ` → ${GEAR_TIER_ROMAN[gear.tier + 1]}` : ' (MÁX)'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#b8abb4] mb-2.5">{gear.nextBonus}</p>
+                          {!maxed && (
+                            <div className="flex flex-wrap gap-2 mb-3 text-[11px] font-mono-num">
+                              {cost.map((req) => {
+                                const have = getInventoryItemQty(save.inventory, req.itemId);
+                                const ok = have >= req.qty;
+                                return (
+                                  <span
+                                    key={req.itemId}
+                                    className={ok ? 'text-[#6ee7b7]' : 'text-[#fca5a5]'}
+                                  >
+                                    {ITEM_CATALOG[req.itemId]?.name}: {have}/{req.qty}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!canUpgrade}
+                          onClick={() => onUpgradeGear(activeCharId, gear.slot)}
+                          className={`min-h-[40px] w-full rounded text-xs font-semibold transition-colors ${
+                            maxed
+                              ? 'bg-[#172820] text-[#6ee7b7] cursor-default'
+                              : canUpgrade
+                              ? 'bg-[#d97706] hover:bg-[#b45309] text-white'
+                              : 'bg-[#1e1828] text-[#786b76] cursor-not-allowed'
+                          }`}
+                        >
+                          {maxed
+                            ? 'Melhoria Máxima Atingida'
+                            : `Aprimorar ${gear.slot === 'weapon' ? 'Arma' : 'Proteção'} para Nível ${GEAR_TIER_ROMAN[gear.tier + 1]}`}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Crafting Recipes */}
+              <div>
+                <h3 className="text-sm font-semibold text-[#f5efe8] mb-2">
+                  Receitas da Oficina ({CRAFTING_RECIPES.length})
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {CRAFTING_RECIPES.map((recipe) => {
+                    const outDef = ITEM_CATALOG[recipe.outputItemId];
+                    if (!outDef) return null;
+                    const rarity = ITEM_RARITY_META[getItemRarity(outDef)];
+                    const craftable = canCraftRecipe(save.inventory, recipe.id);
+                    const ownedQty = getInventoryItemQty(save.inventory, recipe.outputItemId);
+                    return (
+                      <div
+                        key={recipe.id}
+                        className="flex flex-col justify-between rounded-md border bg-[#14101c] p-3.5"
+                        style={{ borderColor: rarity.borderColor }}
+                      >
+                        <div>
+                          <div className="flex items-baseline justify-between gap-2 mb-1">
+                            <span className="text-xs font-bold text-[#f7efe6]">{outDef.name}</span>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span
+                                className="text-[10px] font-semibold uppercase tracking-wider"
+                                style={{ color: rarity.textColor }}
+                              >
+                                {rarity.label}
+                              </span>
+                              {ownedQty > 0 && (
+                                <span className="font-mono-num text-[11px] text-[#9ca3af]">
+                                  (Possui {ownedQty})
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <p className="text-[11px] text-[#b8abb4] leading-snug mb-2">
+                            {recipe.summary}
+                          </p>
+                          <div className="flex flex-wrap gap-x-3 gap-y-1 mb-3 text-[11px] font-mono-num">
+                            {recipe.ingredients.map((req) => {
+                              const have = getInventoryItemQty(save.inventory, req.itemId);
+                              const ok = have >= req.qty;
+                              return (
+                                <span
+                                  key={req.itemId}
+                                  className={ok ? 'text-[#6ee7b7]' : 'text-[#fca5a5]'}
+                                >
+                                  {ITEM_CATALOG[req.itemId]?.name}: {have}/{req.qty}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!craftable}
+                          onClick={() => onCraftRecipe(recipe.id)}
+                          className={`min-h-[40px] w-full rounded text-xs font-semibold transition-colors ${
+                            craftable
+                              ? 'bg-[#dc2626] hover:bg-[#b91c1c] text-white'
+                              : 'bg-[#1d1826] text-[#786b76] cursor-not-allowed'
+                          }`}
+                        >
+                          {craftable ? `Criar ${outDef.name}` : 'Materiais Insuficientes'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === 'clues' && (
+            <div className="space-y-5">
+              {/* Investigation Clue Board */}
+              <div>
+                <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2.5">
+                  <h3 className="text-sm font-semibold text-[#f5efe8]">
+                    Mural de Investigação de Hawkins ({solvedInvestigationsCount}/{investigations.length})
+                  </h3>
+                  <span className="text-[11px] text-[#b7a9b2]">
+                    Conecte documentos coletados para liberar bônus permanentes para toda a equipe.
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {investigations.map((inv) => (
+                    <div
+                      key={inv.definition.id}
+                      className={`flex flex-col justify-between rounded-md border p-3.5 ${
+                        inv.solved
+                          ? 'border-[#1d4032] bg-[#0e1a16]'
+                          : inv.readyToSolve
+                          ? 'border-[#d97706] bg-[#1e150c]'
+                          : 'border-[#332433] bg-[#15101b]'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-baseline justify-between gap-2 mb-1">
+                          <span className="text-xs font-bold text-[#f7efe6]">
+                            {inv.definition.title}
+                          </span>
+                          <span
+                            className={`text-[10px] font-semibold uppercase tracking-wider shrink-0 ${
+                              inv.solved
+                                ? 'text-[#6ee7b7]'
+                                : inv.readyToSolve
+                                ? 'text-[#fbbf24]'
+                                : 'text-[#9c8c96]'
+                            }`}
+                          >
+                            {inv.solved
+                              ? 'Bônus Ativo'
+                              : inv.readyToSolve
+                              ? 'Pronto!'
+                              : `${inv.foundDocIds.length}/${inv.definition.requiredDocIds.length} Pistas`}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#b8abb4] mb-2">
+                          {inv.solved ? inv.definition.deductionText : inv.definition.subtitle}
+                        </p>
+                        <ul className="space-y-1 mb-2.5">
+                          {inv.definition.requiredDocIds.map((docId) => {
+                            const hasDoc = inv.foundDocIds.includes(docId);
+                            const docTitle = LORE_DOCUMENTS[docId]?.title || docId;
+                            return (
+                              <li
+                                key={docId}
+                                className={`text-[11px] ${
+                                  hasDoc ? 'text-[#6ee7b7]' : 'text-[#8c7e88]'
+                                }`}
+                              >
+                                {hasDoc ? '✓ ' : '○ '}
+                                {docTitle}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                        <div className="text-[11px] font-semibold text-[#fde68a] mb-3">
+                          Bônus: {inv.definition.bonusLabel}
+                        </div>
+                      </div>
+                      {!inv.solved && (
+                        <button
+                          type="button"
+                          disabled={!inv.readyToSolve}
+                          onClick={() => onSolveInvestigation(inv.definition.id)}
+                          className={`min-h-[40px] w-full rounded text-xs font-semibold transition-colors ${
+                            inv.readyToSolve
+                              ? 'bg-[#d97706] hover:bg-[#b45309] text-white'
+                              : 'bg-[#1d1826] text-[#786b76] cursor-not-allowed'
+                          }`}
+                        >
+                          {inv.readyToSolve
+                            ? `Concluir Dedução (+${inv.definition.rewardXp} XP)`
+                            : 'Colete as Pistas Necessárias'}
+                        </button>
                       )}
-                    </article>
-                  );
-                })
-              )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Collected Lore Documents */}
+              <div className="pt-3 border-t border-[#2c1f2b] space-y-3">
+                <h3 className="text-sm font-semibold text-[#f5efe8]">
+                  Arquivo de Documentos ({save.collectedDocuments.length}/
+                  {Object.keys(LORE_DOCUMENTS).length})
+                </h3>
+                {save.collectedDocuments.length === 0 ? (
+                  <p className="text-xs text-[#9c8c96] py-4 text-center">
+                    Nenhum documento encontrado ainda. Fale com Robin em Hawkins ou explore a Escola e a Casa Creel.
+                  </p>
+                ) : (
+                  save.collectedDocuments.map((docId) => {
+                    const doc = LORE_DOCUMENTS[docId];
+                    if (!doc) return null;
+                    return (
+                      <article
+                        key={doc.id}
+                        className="rounded-md border border-[#3a2a33] bg-[#151018] p-3.5"
+                      >
+                        <div className="text-[11px] text-[#d6b38c] mb-0.5">
+                          {doc.location} · {doc.date}
+                        </div>
+                        <h4 className="font-display text-sm font-bold text-[#f7efe6] mb-1">
+                          {doc.title}
+                        </h4>
+                        <p className="text-xs leading-relaxed text-[#d7cad0]">{doc.body}</p>
+                        {doc.hint && (
+                          <div className="mt-2 text-xs font-semibold text-[#fda4af]">
+                            {doc.hint}
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -390,6 +823,7 @@ interface WorldMapModalProps {
   save: SaveGameData;
   objectiveTargetMap?: MapId;
   onFastTravel: (mapId: MapId) => void;
+  onClaimSideQuest: (questId: string) => void;
   onClose: () => void;
 }
 
@@ -397,14 +831,18 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   save,
   objectiveTargetMap,
   onFastTravel,
+  onClaimSideQuest,
   onClose,
 }) => {
+  const [questTab, setQuestTab] = useState<'main' | 'side'>('main');
   const quests = buildQuests(
     save.flags,
     save.solvedPuzzles,
     save.defeatedBosses,
     save.collectedDocuments
-  );
+  ).filter((q) => q.type === 'main');
+  const sideQuests = evaluateSideQuests(save);
+  const readySideCount = sideQuests.filter((q) => q.readyToClaim).length;
 
   return (
     <div
@@ -526,42 +964,143 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
             })}
           </div>
 
-          {/* Quests List */}
-          <div className="lg:col-span-5 space-y-2.5 max-h-[360px] overflow-y-auto game-scroll pr-1">
-            {quests.map((q) => {
-              const done = q.objectives.every((o) => o.completed);
-              return (
-                <div
-                  key={q.id}
-                  className={`rounded-md border p-3 ${
-                    done
-                      ? 'border-[#1d4032] bg-[#0e1a16]'
-                      : 'border-[#332433] bg-[#15101b]'
-                  }`}
-                >
-                  <div className="flex items-baseline justify-between gap-2 mb-1">
-                    <span className="text-xs font-bold text-[#f7efe6]">{q.title}</span>
-                    <span className="text-[11px] text-[#a798a3]">
-                      {done ? 'Concluída' : q.type === 'main' ? 'Principal' : 'Secundária'}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-[#b8abb4] mb-2">{q.summary}</p>
-                  <ul className="space-y-1">
-                    {q.objectives.map((o) => (
-                      <li
-                        key={o.id}
-                        className={`text-[11px] ${
-                          o.completed ? 'text-[#6ee7b7] line-through' : 'text-[#fde68a]'
+          {/* Quests List: Campanha Principal & Missões Secundárias */}
+          <div className="lg:col-span-5 flex flex-col gap-2.5">
+            <div className="grid grid-cols-2 gap-1.5" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={questTab === 'main'}
+                onClick={() => setQuestTab('main')}
+                className={`min-h-[38px] rounded text-xs font-semibold transition-colors ${
+                  questTab === 'main'
+                    ? 'bg-[#dc2626] text-white'
+                    : 'bg-[#181221] text-[#c7b9c2] hover:bg-[#221a2e]'
+                }`}
+              >
+                Campanha ({quests.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={questTab === 'side'}
+                onClick={() => setQuestTab('side')}
+                className={`min-h-[38px] rounded text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 ${
+                  questTab === 'side'
+                    ? 'bg-[#dc2626] text-white'
+                    : 'bg-[#181221] text-[#c7b9c2] hover:bg-[#221a2e]'
+                }`}
+              >
+                <span>Secundárias ({sideQuests.length})</span>
+                {readySideCount > 0 && (
+                  <span className="inline-block h-2 w-2 rounded-full bg-[#fbbf24]" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+
+            <div className="space-y-2.5 max-h-[340px] overflow-y-auto game-scroll pr-1">
+              {questTab === 'main'
+                ? quests.map((q) => {
+                    const done = q.objectives.every((o) => o.completed);
+                    return (
+                      <div
+                        key={q.id}
+                        className={`rounded-md border p-3 ${
+                          done
+                            ? 'border-[#1d4032] bg-[#0e1a16]'
+                            : 'border-[#332433] bg-[#15101b]'
                         }`}
                       >
-                        {o.completed ? '✓ ' : '• '}
-                        {o.text}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              );
-            })}
+                        <div className="flex items-baseline justify-between gap-2 mb-1">
+                          <span className="text-xs font-bold text-[#f7efe6]">{q.title}</span>
+                          <span className="text-[11px] text-[#a798a3] shrink-0">
+                            {done ? 'Concluída' : 'Principal'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#b8abb4] mb-2">{q.summary}</p>
+                        <ul className="space-y-1">
+                          {q.objectives.map((o) => (
+                            <li
+                              key={o.id}
+                              className={`text-[11px] ${
+                                o.completed ? 'text-[#6ee7b7] line-through' : 'text-[#fde68a]'
+                              }`}
+                            >
+                              {o.completed ? '✓ ' : '• '}
+                              {o.text}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    );
+                  })
+                : sideQuests.map((sq) => {
+                    const pct = Math.min(100, Math.round((sq.current / Math.max(1, sq.target)) * 100));
+                    return (
+                      <div
+                        key={sq.definition.id}
+                        className={`rounded-md border p-3 ${
+                          sq.claimed
+                            ? 'border-[#1d4032] bg-[#0e1a16]'
+                            : sq.readyToClaim
+                            ? 'border-[#d97706] bg-[#1e150c]'
+                            : 'border-[#332433] bg-[#15101b]'
+                        }`}
+                      >
+                        <div className="flex items-baseline justify-between gap-2 mb-0.5">
+                          <span className="text-xs font-bold text-[#f7efe6]">
+                            {sq.definition.title}
+                          </span>
+                          <span
+                            className={`text-[10px] font-semibold uppercase tracking-wider shrink-0 ${
+                              sq.claimed
+                                ? 'text-[#6ee7b7]'
+                                : sq.readyToClaim
+                                ? 'text-[#fbbf24]'
+                                : 'text-[#a798a3]'
+                            }`}
+                          >
+                            {sq.claimed
+                              ? 'Resgatada'
+                              : sq.readyToClaim
+                              ? 'Pronta!'
+                              : sq.definition.regionLabel}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#b8abb4] mb-2">{sq.definition.summary}</p>
+                        <div className="flex items-center justify-between text-[11px] mb-1">
+                          <span className="text-[#d6cad2]">{sq.stepLabel}</span>
+                          <span className="font-mono-num text-[#fde68a]">
+                            {sq.current}/{sq.target}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full rounded bg-[#231b2c] overflow-hidden mb-2">
+                          <div
+                            className={`h-full ${
+                              sq.completed ? 'bg-[#10b981]' : 'bg-[#e11d48]'
+                            }`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                        <div className="text-[10px] text-[#93c5fd] mb-2">
+                          Recompensa: +{sq.definition.reward.xp} XP ·{' '}
+                          {sq.definition.reward.items
+                            .map((r) => `${ITEM_CATALOG[r.itemId]?.name || r.itemId} x${r.qty}`)
+                            .join(', ')}
+                        </div>
+                        {sq.readyToClaim && (
+                          <button
+                            type="button"
+                            onClick={() => onClaimSideQuest(sq.definition.id)}
+                            className="min-h-[38px] w-full rounded bg-[#d97706] hover:bg-[#b45309] text-xs font-semibold text-white"
+                          >
+                            Resgatar Recompensa
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+            </div>
           </div>
         </div>
       </div>

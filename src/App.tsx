@@ -6,6 +6,7 @@ import {
   CreditsModal,
   GameOverModal,
   InventoryModal,
+  type InventoryModalTab,
   OptionsModal,
   PauseModal,
   PrivacyModal,
@@ -38,6 +39,14 @@ import {
   type StoredSaveLoadResult,
   unlockSkillNode,
 } from './game/rules';
+import {
+  claimSideQuestReward,
+  craftRecipe,
+  GEAR_TIER_ROMAN,
+  type GearSlot,
+  solveInvestigation,
+  upgradeCharacterGear,
+} from './game/rpgSystems';
 import { computeCampaignChapter, DIALOGUES } from './game/story';
 import type {
   CharacterId,
@@ -71,7 +80,7 @@ type ActiveOverlay =
   | { type: 'document'; id: string }
   | { type: 'puzzle'; id: PuzzleId }
   | { type: 'characters' }
-  | { type: 'inventory' }
+  | { type: 'inventory'; tab?: InventoryModalTab }
   | { type: 'worldmap' };
 
 export default function App() {
@@ -376,7 +385,16 @@ export default function App() {
           engineRef.current?.setPaused(false);
         } else {
           engineRef.current?.setPaused(true);
-          setOverlay({ type: 'inventory' });
+          setOverlay({ type: 'inventory', tab: 'items' });
+        }
+      } else if (e.code === 'KeyK') {
+        e.preventDefault();
+        if (overlayRef.current?.type === 'inventory' && overlayRef.current.tab === 'workshop') {
+          setOverlay(null);
+          engineRef.current?.setPaused(false);
+        } else {
+          engineRef.current?.setPaused(true);
+          setOverlay({ type: 'inventory', tab: 'workshop' });
         }
       } else if (e.code === 'KeyC') {
         e.preventDefault();
@@ -645,7 +663,8 @@ export default function App() {
       const stats = computeCharacterStats(
         snap.activeCharacter,
         snap.characterProgress[snap.activeCharacter],
-        snap.inventory
+        snap.inventory,
+        snap.solvedInvestigations
       );
       const targetItem = snap.inventory.find((i) => i.id === itemId);
       if (
@@ -699,7 +718,8 @@ export default function App() {
     const stats = computeCharacterStats(
       snap.activeCharacter,
       snap.characterProgress[snap.activeCharacter],
-      snap.inventory
+      snap.inventory,
+      snap.solvedInvestigations
     );
     const chosen = selectBestQuickHealItem(
       snap.inventory,
@@ -781,6 +801,99 @@ export default function App() {
     [showNotice]
   );
 
+  const handleCraftRecipe = useCallback(
+    (recipeId: string) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const snap = engine.getSaveSnapshot();
+      const res = craftRecipe(snap.inventory, recipeId);
+      if (!res.success) {
+        showNotice('Materiais insuficientes para esta receita.', 'warning');
+        return;
+      }
+      const nextSave: SaveGameData = {
+        ...snap,
+        inventory: res.inventory,
+        craftedCount: (snap.craftedCount || 0) + 1,
+      };
+      synthAudio.playSfx('pickup');
+      setSaveData(nextSave);
+      engine.applySave(nextSave, false);
+      engine.persistAutoSave();
+      showNotice(`Forjado na Oficina: ${res.craftedItemName}!`, 'success');
+    },
+    [showNotice]
+  );
+
+  const handleUpgradeGear = useCallback(
+    (charId: CharacterId, slot: GearSlot) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const snap = engine.getSaveSnapshot();
+      const res = upgradeCharacterGear(snap, charId, slot);
+      if (!res.success) {
+        showNotice('Materiais insuficientes para aprimorar este equipamento.', 'warning');
+        return;
+      }
+      synthAudio.playSfx('level_up');
+      setSaveData(res.nextSave);
+      engine.applySave(res.nextSave, false);
+      engine.persistAutoSave();
+      const label = slot === 'weapon' ? 'Arma' : 'Armadura';
+      showNotice(
+        `${label} de ${CHARACTERS[charId].name} aprimorada para Nível ${GEAR_TIER_ROMAN[res.newTier]}!`,
+        'success'
+      );
+    },
+    [showNotice]
+  );
+
+  const handleSolveInvestigation = useCallback(
+    (investigationId: string) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const snap = engine.getSaveSnapshot();
+      const res = solveInvestigation(snap, investigationId);
+      if (!res.success || !res.definition) return;
+      synthAudio.playSfx('level_up');
+      setSaveData(res.nextSave);
+      engine.applySave(res.nextSave, false);
+      if (res.rewardXp > 0) {
+        engine.awardExternalXp(res.rewardXp);
+      } else {
+        engine.persistAutoSave();
+      }
+      showNotice(
+        `Dedução concluída: ${res.definition.title}! Bônus: ${res.definition.bonusLabel}`,
+        'success'
+      );
+    },
+    [showNotice]
+  );
+
+  const handleClaimSideQuest = useCallback(
+    (questId: string) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const snap = engine.getSaveSnapshot();
+      const res = claimSideQuestReward(snap, questId);
+      if (!res.success || !res.definition) return;
+      synthAudio.playSfx('level_up');
+      setSaveData(res.nextSave);
+      engine.applySave(res.nextSave, false);
+      if (res.rewardXp > 0) {
+        engine.awardExternalXp(res.rewardXp);
+      } else {
+        engine.persistAutoSave();
+      }
+      showNotice(
+        `Missão Secundária concluída: ${res.definition.title} (+${res.rewardXp} XP)!`,
+        'success'
+      );
+    },
+    [showNotice]
+  );
+
   const handleFastTravel = useCallback((mapId: MapId) => {
     setOverlay(null);
     engineRef.current?.setPaused(false);
@@ -823,7 +936,8 @@ export default function App() {
     const stats = computeCharacterStats(
       snap.activeCharacter,
       snap.characterProgress[snap.activeCharacter],
-      snap.inventory
+      snap.inventory,
+      snap.solvedInvestigations
     );
     const restored: SaveGameData = {
       ...snap,
@@ -1082,9 +1196,14 @@ export default function App() {
       )}
       {overlay?.type === 'inventory' && (
         <InventoryModal
+          key={overlay.tab || 'items'}
           save={engineRef.current?.getSaveSnapshot() || saveData}
+          initialTab={overlay.tab || 'items'}
           onUseItem={handleUseItem}
           onEquipItem={handleEquipItem}
+          onCraftRecipe={handleCraftRecipe}
+          onUpgradeGear={handleUpgradeGear}
+          onSolveInvestigation={handleSolveInvestigation}
           onClose={handleCloseOverlay}
         />
       )}
@@ -1093,6 +1212,7 @@ export default function App() {
           save={engineRef.current?.getSaveSnapshot() || saveData}
           objectiveTargetMap={hud?.objectiveTargetMap}
           onFastTravel={handleFastTravel}
+          onClaimSideQuest={handleClaimSideQuest}
           onClose={handleCloseOverlay}
         />
       )}

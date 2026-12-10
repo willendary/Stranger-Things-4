@@ -304,9 +304,9 @@ export const GameHud: React.FC<GameHudProps> = ({
               type="button"
               tabIndex={-1}
               onClick={blurAndCall(onOpenInventory)}
-              aria-label="Inventário e Documentos"
-              title="Inventário [I]"
-              className="flex h-9 w-9 items-center justify-center rounded-md border border-[#3a222b] text-[#f2ece4] hover:border-[#ef4444] active:scale-95 transition-colors"
+              aria-label="Inventário, Oficina e Mural de Pistas"
+              title="Inventário e Oficina [I / K]"
+              className="relative flex h-9 w-9 items-center justify-center rounded-md border border-[#3a222b] text-[#f2ece4] hover:border-[#ef4444] active:scale-95 transition-colors"
               style={{ backgroundColor: 'rgba(11, 9, 16, 0.88)' }}
             >
               <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2">
@@ -314,6 +314,12 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <path d="M9 7V5a3 3 0 0 1 6 0v2" />
                 <path d="M9 13h6" />
               </svg>
+              {(hud.rpgBadges?.readyInvestigations || 0) > 0 && (
+                <span
+                  className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-[#fbbf24] ring-2 ring-[#0b0910]"
+                  aria-hidden="true"
+                />
+              )}
             </button>
             <button
               type="button"
@@ -321,13 +327,19 @@ export const GameHud: React.FC<GameHudProps> = ({
               onClick={blurAndCall(onOpenWorldMap)}
               aria-label="Mapa de Hawkins e Missões"
               title="Mapa e Missões [Tab]"
-              className="flex h-9 w-9 items-center justify-center rounded-md border border-[#3a222b] text-[#f2ece4] hover:border-[#ef4444] active:scale-95 transition-colors"
+              className="relative flex h-9 w-9 items-center justify-center rounded-md border border-[#3a222b] text-[#f2ece4] hover:border-[#ef4444] active:scale-95 transition-colors"
               style={{ backgroundColor: 'rgba(11, 9, 16, 0.88)' }}
             >
               <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6z" />
                 <path d="M9 4v14M15 6v14" />
               </svg>
+              {(hud.rpgBadges?.readySideQuests || 0) > 0 && (
+                <span
+                  className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-[#fbbf24] ring-2 ring-[#0b0910]"
+                  aria-hidden="true"
+                />
+              )}
             </button>
             <button
               type="button"

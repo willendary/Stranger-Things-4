@@ -27,10 +27,15 @@ export type EnemyKind =
 
 export type PuzzleId = 'school_lock' | 'creel_clock' | 'lab_terminal';
 
+export type ItemRarity = 'common' | 'rare' | 'epic' | 'legendary';
+
 export interface SkillNode {
   id: string;
   name: string;
   branch: 'combate' | 'sobrevivencia' | 'especial';
+  tier?: 1 | 2;
+  requiresSkillId?: string;
+  requiresRank?: number;
   description: string;
   cost: number;
   maxRank: number;
@@ -77,12 +82,15 @@ export interface CharacterProgress {
   unlockedSkills: Record<string, number>;
   equippedWeapon: string;
   equippedAccessory: string;
+  weaponTier?: number;
+  armorTier?: number;
 }
 
 export interface InventoryItem {
   id: string;
   name: string;
-  category: 'consumable' | 'equipment' | 'key';
+  category: 'consumable' | 'equipment' | 'key' | 'material';
+  rarity?: ItemRarity;
   description: string;
   quantity: number;
   healHp?: number;
@@ -91,7 +99,25 @@ export interface InventoryItem {
   attackBonus?: number;
   defenseBonus?: number;
   speedBonus?: number;
-  icon: 'waffle' | 'medkit' | 'soda' | 'cassette' | 'key' | 'bat' | 'amulet' | 'flashlight' | 'radio' | 'ammo';
+  maxHpBonus?: number;
+  maxEnergyBonus?: number;
+  critBonus?: number;
+  icon:
+    | 'waffle'
+    | 'medkit'
+    | 'soda'
+    | 'cassette'
+    | 'key'
+    | 'bat'
+    | 'amulet'
+    | 'flashlight'
+    | 'radio'
+    | 'ammo'
+    | 'scrap'
+    | 'battery'
+    | 'spore'
+    | 'crystal'
+    | 'visor';
 }
 
 export interface LoreDocument {
@@ -383,6 +409,10 @@ export interface SaveGameData {
   defeatedBosses: string[];
   characterProgress: Record<CharacterId, CharacterProgress>;
   inventory: InventoryItem[];
+  claimedSideQuests?: string[];
+  solvedInvestigations?: string[];
+  enemyKillsByKind?: Partial<Record<EnemyKind, number>>;
+  craftedCount?: number;
   stats: {
     enemiesDefeated: number;
     elapsedSeconds: number;

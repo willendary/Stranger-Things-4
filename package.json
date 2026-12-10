@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/game/rules.test.ts src/game/updater.test.ts src/game/campaign.test.ts src/game/visualBible.test.ts src/game/preferences.test.ts src/game/androidPipeline.test.ts src/game/webRelease.test.ts src/game/qaIntegration.test.ts",
+    "test": "tsx --test src/game/rules.test.ts src/game/updater.test.ts src/game/campaign.test.ts src/game/visualBible.test.ts src/game/preferences.test.ts src/game/androidPipeline.test.ts src/game/webRelease.test.ts src/game/qaIntegration.test.ts src/game/hdAssets.test.ts src/game/rpgSystems.test.ts",
     "check": "npm test && npm run lint && npm run build",
     "android:prepare": "node scripts/setup-android-updater.mjs"
   },

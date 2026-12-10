@@ -2,12 +2,20 @@ import { CHARACTERS, createInitialCharacterProgress } from './characters';
 import { GAME_MAPS } from './maps';
 import { PREFERENCES_STORAGE_KEY } from './preferences';
 import { computeCampaignChapter, createInitialInventory, ITEM_CATALOG } from './story';
+import {
+  computeInvestigationBonuses,
+  getGearUpgradeBonuses,
+  MAX_CHARACTER_LEVEL,
+  MAX_GEAR_TIER,
+} from './rpgSystems';
 import type {
   CharacterId,
   CharacterProgress,
+  EnemyKind,
   EnemyRuntime,
   GameMapDefinition,
   InventoryItem,
+  ItemRarity,
   MapId,
   PuzzleId,
   SaveGameData,
@@ -54,7 +62,8 @@ export interface ComputedStats {
 export function computeCharacterStats(
   characterId: CharacterId,
   progress: CharacterProgress,
-  inventory: InventoryItem[]
+  inventory: InventoryItem[],
+  solvedInvestigations?: ReadonlyArray<string>
 ): ComputedStats {
   const def = CHARACTERS[characterId];
   const levelBonus = Math.max(0, progress.level - 1);
@@ -87,11 +96,28 @@ export function computeCharacterStats(
         if (item.attackBonus) attack += item.attackBonus;
         if (item.defenseBonus) defense += item.defenseBonus;
         if (item.speedBonus) speed += item.speedBonus;
+        if (item.maxHpBonus) maxHp += item.maxHpBonus;
+        if (item.maxEnergyBonus) maxEnergy += item.maxEnergyBonus;
+        if (item.critBonus) critChance += item.critBonus;
       }
     }
   }
 
-  const clampedCdr = Math.min(0.45, cooldownReduction);
+  // Equipment Forge Tiers (I -> V)
+  const forgeBonus = getGearUpgradeBonuses(progress.weaponTier, progress.armorTier);
+  attack += forgeBonus.attackBonus;
+  critChance += forgeBonus.critBonus;
+  maxHp += forgeBonus.maxHpBonus;
+  defense += forgeBonus.defenseBonus;
+
+  // Permanent Investigation Clue Board Party Bonuses
+  const clueBonus = computeInvestigationBonuses(solvedInvestigations);
+  maxHp += clueBonus.maxHpBonus;
+  maxEnergy += clueBonus.maxEnergyBonus;
+  attack += clueBonus.attackBonus;
+  critChance += clueBonus.critBonus;
+
+  const clampedCdr = Math.min(0.5, cooldownReduction);
 
   return {
     maxHp: Math.round(maxHp),
@@ -99,7 +125,7 @@ export function computeCharacterStats(
     attack: Math.round(attack),
     defense: Math.round(defense),
     speed: Math.round(speed),
-    critChance: Math.min(0.65, critChance),
+    critChance: Math.min(0.75, critChance),
     attackRange: def.baseStats.attackRange,
     attackCooldown: def.baseStats.attackCooldown,
     specialCooldown: Number((def.baseStats.specialCooldown * (1 - clampedCdr)).toFixed(2)),
@@ -123,12 +149,14 @@ export function switchActiveCharacterPreservingVitality(
   const prevStats = computeCharacterStats(
     save.activeCharacter,
     save.characterProgress[save.activeCharacter],
-    save.inventory
+    save.inventory,
+    save.solvedInvestigations
   );
   const nextStats = computeCharacterStats(
     targetCharId,
     save.characterProgress[targetCharId],
-    save.inventory
+    save.inventory,
+    save.solvedInvestigations
   );
 
   const hpRatio =
@@ -343,7 +371,7 @@ export function applyXpGain(progress: CharacterProgress, gainedXp: number): {
   let skillPoints = progress.skillPoints;
   let levelsGained = 0;
 
-  while (xp >= xpToNext && level < 20) {
+  while (xp >= xpToNext && level < MAX_CHARACTER_LEVEL) {
     xp -= xpToNext;
     level += 1;
     levelsGained += 1;
@@ -418,11 +446,11 @@ export function selectBestQuickHealItem(
 
   const missingHp = maxHp - hp;
   if (missingHp > 0) {
-    // Prefer medkit for deep wounds, eggo/tape for moderate wounds
+    // Prefer heavy heals for deep wounds, moderate heals for light scrapes
     const order =
       missingHp >= 65
-        ? ['medkit', 'walkman_tape', 'eggo']
-        : ['eggo', 'walkman_tape', 'medkit'];
+        ? ['starcourt_ration', 'medkit', 'psychic_ampoule', 'walkman_tape', 'eggo']
+        : ['eggo', 'walkman_tape', 'medkit', 'psychic_ampoule', 'starcourt_ration'];
     for (const id of order) {
       const found = consumables.find((i) => i.id === id);
       if (found) return found;
@@ -430,7 +458,7 @@ export function selectBestQuickHealItem(
   }
 
   if (maxEnergy - energy >= 15) {
-    for (const id of ['new_coke', 'walkman_tape', 'eggo']) {
+    for (const id of ['new_coke', 'psychic_ampoule', 'walkman_tape', 'eggo', 'starcourt_ration']) {
       const found = consumables.find((i) => i.id === id);
       if (found) return found;
     }
@@ -447,6 +475,14 @@ export function unlockSkillNode(
   const def = CHARACTERS[characterId];
   const node = def.skills.find((s) => s.id === skillId);
   if (!node) return { success: false, next: progress };
+
+  if (node.requiresSkillId) {
+    const reqRank = node.requiresRank ?? 1;
+    const currentReqRank = progress.unlockedSkills[node.requiresSkillId] || 0;
+    if (currentReqRank < reqRank) {
+      return { success: false, next: progress };
+    }
+  }
 
   const currentRank = progress.unlockedSkills[skillId] || 0;
   if (currentRank >= node.maxRank || progress.skillPoints < node.cost) {
@@ -579,6 +615,10 @@ export function createNewSaveData(characterId: CharacterId = 'eleven'): SaveGame
     defeatedBosses: [],
     characterProgress: charProgress,
     inventory: inv,
+    claimedSideQuests: [],
+    solvedInvestigations: [],
+    enemyKillsByKind: {},
+    craftedCount: 0,
     stats: {
       enemiesDefeated: 0,
       elapsedSeconds: 0,
@@ -645,7 +685,7 @@ export function parseSaveData(raw: string): SaveGameData | null {
             ...fallback,
             level:
               typeof incoming.level === 'number' && Number.isFinite(incoming.level)
-                ? Math.max(1, Math.min(20, Math.round(incoming.level)))
+                ? Math.max(1, Math.min(MAX_CHARACTER_LEVEL, Math.round(incoming.level)))
                 : fallback.level,
             xp:
               typeof incoming.xp === 'number' && Number.isFinite(incoming.xp)
@@ -668,23 +708,42 @@ export function parseSaveData(raw: string): SaveGameData | null {
               typeof incoming.equippedAccessory === 'string' && incoming.equippedAccessory.trim()
                 ? incoming.equippedAccessory
                 : fallback.equippedAccessory,
+            weaponTier:
+              typeof incoming.weaponTier === 'number' && Number.isFinite(incoming.weaponTier)
+                ? Math.max(0, Math.min(MAX_GEAR_TIER, Math.round(incoming.weaponTier)))
+                : 0,
+            armorTier:
+              typeof incoming.armorTier === 'number' && Number.isFinite(incoming.armorTier)
+                ? Math.max(0, Math.min(MAX_GEAR_TIER, Math.round(incoming.armorTier)))
+                : 0,
           };
         }
       }
     }
 
     // Rehydrate known catalog metadata (heal values, equipment slots/bonuses) and merge duplicate stacks
-    const validCategories = new Set<InventoryItem['category']>(['consumable', 'equipment', 'key']);
+    const validCategories = new Set<InventoryItem['category']>([
+      'consumable',
+      'equipment',
+      'key',
+      'material',
+    ]);
+    const validRarities = new Set<ItemRarity>(['common', 'rare', 'epic', 'legendary']);
     const validIcons = new Set<InventoryItem['icon']>([
       'ammo',
       'amulet',
       'bat',
+      'battery',
       'cassette',
+      'crystal',
       'flashlight',
       'key',
       'medkit',
       'radio',
+      'scrap',
       'soda',
+      'spore',
+      'visor',
       'waffle',
     ]);
     let safeInventory: InventoryItem[] = base.inventory;
@@ -717,12 +776,17 @@ export function parseSaveData(raw: string): SaveGameData | null {
           typeof rawItem.icon === 'string' && validIcons.has(rawItem.icon as InventoryItem['icon'])
             ? (rawItem.icon as InventoryItem['icon'])
             : 'key';
+        const safeRarity: ItemRarity | undefined =
+          typeof rawItem.rarity === 'string' && validRarities.has(rawItem.rarity as ItemRarity)
+            ? (rawItem.rarity as ItemRarity)
+            : undefined;
         const hydrated: InventoryItem = catalogEntry
           ? { ...catalogEntry, quantity: qty }
           : {
               id: rawItem.id.slice(0, MAX_STRING_FIELD_LENGTH),
               name: rawItem.name.trim().slice(0, MAX_STRING_FIELD_LENGTH),
               category: rawItem.category as InventoryItem['category'],
+              ...(safeRarity ? { rarity: safeRarity } : {}),
               icon: safeIcon,
               description:
                 typeof rawItem.description === 'string'
@@ -746,6 +810,15 @@ export function parseSaveData(raw: string): SaveGameData | null {
                 : {}),
               ...(typeof rawItem.speedBonus === 'number' && Number.isFinite(rawItem.speedBonus)
                 ? { speedBonus: Math.max(0, Math.min(100, Math.round(rawItem.speedBonus))) }
+                : {}),
+              ...(typeof rawItem.maxHpBonus === 'number' && Number.isFinite(rawItem.maxHpBonus)
+                ? { maxHpBonus: Math.max(0, Math.min(250, Math.round(rawItem.maxHpBonus))) }
+                : {}),
+              ...(typeof rawItem.maxEnergyBonus === 'number' && Number.isFinite(rawItem.maxEnergyBonus)
+                ? { maxEnergyBonus: Math.max(0, Math.min(250, Math.round(rawItem.maxEnergyBonus))) }
+                : {}),
+              ...(typeof rawItem.critBonus === 'number' && Number.isFinite(rawItem.critBonus)
+                ? { critBonus: Math.max(0, Math.min(0.5, rawItem.critBonus)) }
                 : {}),
             };
         const existing = mergedById.get(hydrated.id);
@@ -839,10 +912,44 @@ export function parseSaveData(raw: string): SaveGameData | null {
       safeInventory = addItemToInventory(safeInventory, 'lab_keycard', 1);
     }
 
+    const safeClaimedSideQuests = sanitizeStrArr(parsed.claimedSideQuests);
+    const safeSolvedInvestigations = sanitizeStrArr(parsed.solvedInvestigations);
+    const validEnemyKinds = new Set<EnemyKind>([
+      'demodog',
+      'demobat',
+      'thrall',
+      'mind_vine',
+      'demogorgon',
+      'alpha_demogorgon',
+      'vecna',
+    ]);
+    const safeKillsByKind: Partial<Record<EnemyKind, number>> = {};
+    if (
+      parsed.enemyKillsByKind &&
+      typeof parsed.enemyKillsByKind === 'object' &&
+      !Array.isArray(parsed.enemyKillsByKind)
+    ) {
+      for (const [k, v] of Object.entries(parsed.enemyKillsByKind)) {
+        if (
+          validEnemyKinds.has(k as EnemyKind) &&
+          typeof v === 'number' &&
+          Number.isFinite(v) &&
+          v > 0
+        ) {
+          safeKillsByKind[k as EnemyKind] = Math.min(99999, Math.round(v));
+        }
+      }
+    }
+    const safeCraftedCount =
+      typeof parsed.craftedCount === 'number' && Number.isFinite(parsed.craftedCount)
+        ? Math.max(0, Math.min(9999, Math.round(parsed.craftedCount)))
+        : 0;
+
     const stats = computeCharacterStats(
       parsed.activeCharacter,
       safeCharProgress[parsed.activeCharacter],
-      safeInventory
+      safeInventory,
+      safeSolvedInvestigations
     );
 
     const safeHp =
@@ -887,6 +994,10 @@ export function parseSaveData(raw: string): SaveGameData | null {
       defeatedBosses: safeDefeatedBosses,
       characterProgress: safeCharProgress,
       inventory: safeInventory,
+      claimedSideQuests: safeClaimedSideQuests,
+      solvedInvestigations: safeSolvedInvestigations,
+      enemyKillsByKind: safeKillsByKind,
+      craftedCount: safeCraftedCount,
       stats: {
         enemiesDefeated:
           typeof incomingStats?.enemiesDefeated === 'number' &&

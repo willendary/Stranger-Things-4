@@ -1,11 +1,14 @@
 import { synthAudio } from './audio';
 import { CHARACTERS } from './characters';
 import { GAME_MAPS } from './maps';
+import { onHdTexturesChange } from './hdAssets';
 import {
+  clearArtCaches,
   drawBakedSceneryProp,
   drawCharacterSprite,
   drawEnemySprite,
   drawInteractableProp,
+  drawSeamlessWorldTextureTile,
   getBiomeTileCanvas,
 } from './pixelArt';
 import {
@@ -21,6 +24,11 @@ import {
   selectBestQuickHealItem,
   writeStoredSaveSafely,
 } from './rules';
+import {
+  computeEnemyMaterialDrop,
+  computeInvestigationBonuses,
+  countReadyRpgNotifications,
+} from './rpgSystems';
 import {
   computeCampaignChapter,
   computeObjectiveGuidance,
@@ -86,6 +94,10 @@ export interface HudSnapshot {
   shieldActive: boolean;
   speedBuffActive: boolean;
   score: number;
+  rpgBadges: {
+    readySideQuests: number;
+    readyInvestigations: number;
+  };
   minimap: {
     width: number;
     height: number;
@@ -180,6 +192,7 @@ export class StrangerThingsEngine {
   private storageWarned = false;
   private vecnaShieldHintShown = false;
   private lastPointerAimTime = -10;
+  private unsubscribeHdTextures: (() => void) | null = null;
 
   constructor(canvas: HTMLCanvasElement, initialSave: SaveGameData, callbacks: EngineCallbacks) {
     this.canvas = canvas;
@@ -212,6 +225,12 @@ export class StrangerThingsEngine {
     this.handleResize();
     this.loadMap(initialSave.currentMap, initialSave.playerX, initialSave.playerY, false);
     this.attachListeners();
+    this.unsubscribeHdTextures = onHdTexturesChange(() => {
+      clearArtCaches();
+      this.terrainBakedForMapId = null;
+      this.needsPausedRender = true;
+      this.scheduleNextFrame();
+    });
   }
 
   private getGlowSprite(color: string): HTMLCanvasElement {
@@ -242,7 +261,8 @@ export class StrangerThingsEngine {
     const stats = computeCharacterStats(
       save.activeCharacter,
       save.characterProgress[save.activeCharacter],
-      save.inventory
+      save.inventory,
+      save.solvedInvestigations
     );
     const hp = Math.min(stats.maxHp, Math.max(1, save.playerHp || stats.maxHp));
     const energy = Math.min(stats.maxEnergy, save.playerEnergy || stats.maxEnergy);
@@ -300,6 +320,8 @@ export class StrangerThingsEngine {
     this.canvas.removeEventListener('pointerdown', this.onCanvasPointerDown);
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
+    this.unsubscribeHdTextures?.();
+    this.unsubscribeHdTextures = null;
 
     // Release offscreen canvas backing stores cleanly
     for (const c of [this.mapTerrainCanvas, this.minimapCanvas, this.vignetteCanvas, this.lightCanvas]) {
@@ -477,7 +499,8 @@ export class StrangerThingsEngine {
     const stats = computeCharacterStats(
       nextSave.activeCharacter,
       nextSave.characterProgress[nextSave.activeCharacter],
-      nextSave.inventory
+      nextSave.inventory,
+      nextSave.solvedInvestigations
     );
     const prevRatio = this.player.maxHp > 0 ? this.player.hp / this.player.maxHp : 1;
     this.player.maxHp = stats.maxHp;
@@ -753,7 +776,8 @@ export class StrangerThingsEngine {
     }
     const tctx = c.getContext('2d')!;
     tctx.clearRect(0, 0, targetW, targetH);
-    tctx.imageSmoothingEnabled = false;
+    tctx.imageSmoothingEnabled = true;
+    tctx.imageSmoothingQuality = 'high';
 
     const isSolidTile = (r: number, col: number): boolean => {
       if (r < 0 || r >= h || col < 0 || col >= w) return true;
@@ -766,19 +790,79 @@ export class StrangerThingsEngine {
       return tiles[r][col];
     };
 
-    // Pass 1: Multi-variant 48x48 HD biome tiles with roof vs front-facade wall auto-tiling
+    // Pass 1: World-aligned seamless HD terrain textures + architectural facades/props
+    const biomePalette = BIOME_PALETTES[this.map.id];
     for (let r = 0; r < h; r++) {
       for (let col = 0; col < w; col++) {
         const tile = tiles[r][col];
+        const wx = col * ts;
+        const wy = r * ts;
         const variant = (col * 5 + r * 11 + ((col * r) >> 1)) & 3;
         const isFrontWall = tile === 1 ? !isSolidTile(r + 1, col) : true;
-        const tileImg = getBiomeTileCanvas(this.map.biome, tile, variant, isFrontWall);
-        tctx.drawImage(tileImg, col * ts, r * ts);
+
+        let usedSeamless = false;
+        if (tile === 0) {
+          usedSeamless = drawSeamlessWorldTextureTile(tctx, 'wetAsphalt', wx, wy, ts, 288);
+          if (usedSeamless) {
+            tctx.fillStyle = 'rgba(18, 25, 42, 0.30)';
+            tctx.fillRect(wx, wy, ts, ts);
+          }
+        } else if (tile === 1 && !isFrontWall) {
+          usedSeamless = drawSeamlessWorldTextureTile(tctx, 'vintageRoof', wx, wy, ts, 288);
+          if (usedSeamless) {
+            tctx.fillStyle = biomePalette.wallTop;
+            tctx.globalAlpha = 0.5;
+            tctx.fillRect(wx, wy, ts, ts);
+            tctx.globalAlpha = 1;
+          }
+        } else if (tile === 2) {
+          usedSeamless = drawSeamlessWorldTextureTile(tctx, 'darkForest', wx, wy, ts, 288);
+          if (usedSeamless) {
+            tctx.fillStyle = this.map.biome === 'cemetery' ? 'rgba(24, 48, 56, 0.42)' : 'rgba(10, 26, 20, 0.24)';
+            tctx.fillRect(wx, wy, ts, ts);
+          }
+        } else if (tile === 4) {
+          usedSeamless = drawSeamlessWorldTextureTile(tctx, 'interiorFloor', wx, wy, ts, 240);
+          if (usedSeamless) {
+            tctx.fillStyle = 'rgba(18, 10, 6, 0.14)';
+            tctx.fillRect(wx, wy, ts, ts);
+          }
+        } else if (tile === 7) {
+          usedSeamless = drawSeamlessWorldTextureTile(tctx, 'upsideDown', wx, wy, ts, 288);
+          if (usedSeamless) {
+            tctx.fillStyle = this.map.biome === 'underground' ? 'rgba(26, 16, 36, 0.42)' : 'rgba(38, 6, 20, 0.30)';
+            tctx.fillRect(wx, wy, ts, ts);
+          }
+        } else if (tile === 10) {
+          usedSeamless = drawSeamlessWorldTextureTile(tctx, 'darkForest', wx, wy, ts, 288);
+          if (usedSeamless) {
+            tctx.fillStyle = 'rgba(92, 74, 58, 0.54)';
+            tctx.fillRect(wx, wy, ts, ts);
+          }
+        } else if (tile === 11) {
+          const isUpside = this.map.biome === 'upside_down';
+          usedSeamless = drawSeamlessWorldTextureTile(
+            tctx,
+            isUpside ? 'upsideDown' : 'townCobble',
+            wx,
+            wy,
+            ts,
+            240
+          );
+          if (usedSeamless) {
+            tctx.fillStyle = isUpside ? 'rgba(24, 6, 18, 0.38)' : 'rgba(20, 26, 44, 0.28)';
+            tctx.fillRect(wx, wy, ts, ts);
+          }
+        }
+
+        if (!usedSeamless) {
+          const tileImg = getBiomeTileCanvas(this.map.biome, tile, variant, isFrontWall);
+          tctx.drawImage(tileImg, wx, wy);
+        }
       }
     }
 
     // Pass 2: Roof parapets, plaza curbs, crosswalks, road lines, & wall/tree AO shadows
-    const biomePalette = BIOME_PALETTES[this.map.id];
     for (let r = 0; r < h; r++) {
       for (let col = 0; col < w; col++) {
         const tile = tiles[r][col];
@@ -874,30 +958,120 @@ export class StrangerThingsEngine {
         tctx.fillRect(14 * ts + 8 + s * 52, 18.2 * ts, 24, 10);
       }
 
-      // Subtle neon puddle reflections spilled onto wet curbs beneath storefronts
-      const neonSpills = [
-        { x: 5.5 * ts, y: 8.15 * ts, w: 4 * ts, h: 34, color: 'rgba(56, 189, 248, 0.16)' },
-        { x: 24.5 * ts, y: 8.15 * ts, w: 4 * ts, h: 34, color: 'rgba(244, 114, 182, 0.17)' },
-        { x: 5 * ts, y: 22.12 * ts, w: 4 * ts, h: 30, color: 'rgba(251, 191, 36, 0.16)' },
+      // Curated organic rainwater puddles on wet Hawkins Main Street
+      const streetPuddles = [
+        { x: 16.4 * ts, y: 5.4 * ts, rx: 34, ry: 17, rot: -0.18 },
+        { x: 18.2 * ts, y: 2.8 * ts, rx: 28, ry: 13, rot: 0.12 },
+        { x: 9.2 * ts, y: 12.6 * ts, rx: 38, ry: 18, rot: 0.1 },
+        { x: 25.4 * ts, y: 13.8 * ts, rx: 36, ry: 16, rot: -0.14 },
+        { x: 15.8 * ts, y: 20.6 * ts, rx: 32, ry: 15, rot: 0.08 },
       ];
-      for (const sp of neonSpills) {
-        tctx.fillStyle = sp.color;
-        tctx.fillRect(sp.x, sp.y, sp.w, sp.h);
+      for (const pd of streetPuddles) {
+        tctx.save();
+        tctx.translate(pd.x, pd.y);
+        tctx.rotate(pd.rot);
+        const pg = tctx.createRadialGradient(0, 0, 3, 0, 0, pd.rx);
+        pg.addColorStop(0, 'rgba(96, 165, 250, 0.22)');
+        pg.addColorStop(0.55, 'rgba(30, 58, 102, 0.16)');
+        pg.addColorStop(1, 'rgba(15, 23, 42, 0)');
+        tctx.fillStyle = pg;
+        tctx.beginPath();
+        tctx.ellipse(0, 0, pd.rx, pd.ry, 0, 0, Math.PI * 2);
+        tctx.fill();
+        tctx.restore();
       }
 
-      // Striped 1986 storefront awnings under Hawkins landmarks (aligned to south facades)
+      // Handcrafted architectural rooftop details (2-3 varied AC units & skylights per building)
+      const drawRoofUnit = (rx: number, ry: number, rw: number, rh: number, hasFan: boolean) => {
+        tctx.fillStyle = 'rgba(4, 4, 10, 0.54)';
+        tctx.beginPath();
+        tctx.roundRect(rx + 4, ry + 5, rw, rh, 4);
+        tctx.fill();
+        const ug = tctx.createLinearGradient(rx, ry, rx + rw, ry + rh);
+        ug.addColorStop(0, '#5a687d');
+        ug.addColorStop(0.55, '#3b4659');
+        ug.addColorStop(1, '#1e2636');
+        tctx.fillStyle = ug;
+        tctx.beginPath();
+        tctx.roundRect(rx, ry, rw, rh, 4);
+        tctx.fill();
+        tctx.strokeStyle = '#0f172a';
+        tctx.lineWidth = 1.4;
+        tctx.stroke();
+        if (hasFan) {
+          const cx = rx + rw * 0.5;
+          const cy = ry + rh * 0.5;
+          const rad = Math.min(rw, rh) * 0.34;
+          tctx.fillStyle = '#0f172a';
+          tctx.beginPath();
+          tctx.arc(cx, cy, rad, 0, Math.PI * 2);
+          tctx.fill();
+          tctx.strokeStyle = '#64748b';
+          tctx.lineWidth = 1.4;
+          tctx.beginPath();
+          tctx.moveTo(cx - rad + 2, cy);
+          tctx.lineTo(cx + rad - 2, cy);
+          tctx.moveTo(cx, cy - rad + 2);
+          tctx.lineTo(cx, cy + rad - 2);
+          tctx.stroke();
+        } else {
+          // Skylight glass pane
+          const sk = tctx.createLinearGradient(rx + 4, ry + 4, rx + rw - 4, ry + rh - 4);
+          sk.addColorStop(0, '#38bdf844');
+          sk.addColorStop(1, '#0f172acc');
+          tctx.fillStyle = sk;
+          tctx.fillRect(rx + 5, ry + 5, rw - 10, rh - 10);
+        }
+      };
+      // Family Video rooftop
+      drawRoofUnit(4.3 * ts, 3.6 * ts, 52, 36, true);
+      drawRoofUnit(8.5 * ts, 4.1 * ts, 44, 28, false);
+      // Palace Arcade rooftop
+      drawRoofUnit(25.2 * ts, 3.8 * ts, 54, 38, true);
+      drawRoofUnit(29.1 * ts, 4.2 * ts, 40, 26, false);
+      // Hawkins Post rooftop
+      drawRoofUnit(5.1 * ts, 19.3 * ts, 48, 32, true);
+
+      // Soft shimmering neon puddle reflections spilled onto wet curbs beneath storefronts
+      const neonSpills = [
+        { x: 7.5 * ts, y: 8.6 * ts, rx: 2.3 * ts, ry: 28, c0: 'rgba(56, 189, 248, 0.28)', c1: 'rgba(56, 189, 248, 0)' },
+        { x: 26.5 * ts, y: 8.6 * ts, rx: 2.3 * ts, ry: 28, c0: 'rgba(244, 114, 182, 0.28)', c1: 'rgba(244, 114, 182, 0)' },
+        { x: 7 * ts, y: 22.5 * ts, rx: 2.3 * ts, ry: 26, c0: 'rgba(251, 191, 36, 0.26)', c1: 'rgba(251, 191, 36, 0)' },
+      ];
+      for (const sp of neonSpills) {
+        const g = tctx.createRadialGradient(sp.x, sp.y, 4, sp.x, sp.y, sp.rx);
+        g.addColorStop(0, sp.c0);
+        g.addColorStop(1, sp.c1);
+        tctx.fillStyle = g;
+        tctx.beginPath();
+        tctx.ellipse(sp.x, sp.y, sp.rx, sp.ry, 0, 0, Math.PI * 2);
+        tctx.fill();
+      }
+
+      // Striped 3D 1986 storefront awnings under Hawkins landmarks (aligned to south facades)
       const awnings: Array<{ x: number; y: number; w: number; col1: string; col2: string }> = [
         { x: 5.5 * ts, y: 8 * ts, w: 4 * ts, col1: '#0284c7', col2: '#e0f2fe' },
         { x: 24.5 * ts, y: 8 * ts, w: 4 * ts, col1: '#db2777', col2: '#fce7f3' },
         { x: 5 * ts, y: 22 * ts, w: 4 * ts, col1: '#d97706', col2: '#fef3c7' },
       ];
       for (const aw of awnings) {
+        const sh = tctx.createLinearGradient(0, aw.y + 7, 0, aw.y + 18);
+        sh.addColorStop(0, 'rgba(4, 4, 10, 0.62)');
+        sh.addColorStop(1, 'rgba(4, 4, 10, 0)');
+        tctx.fillStyle = sh;
+        tctx.fillRect(aw.x, aw.y + 7, aw.w, 11);
+
         for (let sx = 0; sx < aw.w; sx += 12) {
           tctx.fillStyle = (sx / 12) % 2 === 0 ? aw.col1 : aw.col2;
           tctx.fillRect(aw.x + sx, aw.y - 4, 12, 11);
         }
-        tctx.fillStyle = 'rgba(0,0,0,0.45)';
-        tctx.fillRect(aw.x, aw.y + 7, aw.w, 6);
+        // Subtle 3D cloth shading across awning slope
+        const foldGrad = tctx.createLinearGradient(0, aw.y - 4, 0, aw.y + 7);
+        foldGrad.addColorStop(0, 'rgba(255,255,255,0.22)');
+        foldGrad.addColorStop(0.7, 'rgba(0,0,0,0)');
+        foldGrad.addColorStop(1, 'rgba(0,0,0,0.42)');
+        tctx.fillStyle = foldGrad;
+        tctx.fillRect(aw.x, aw.y - 4, aw.w, 11);
       }
 
       // Hawkins Plaza park benches flanking the central square
@@ -1274,7 +1448,12 @@ export class StrangerThingsEngine {
     const p = this.player;
     const charId = this.save.activeCharacter;
     const charDef = CHARACTERS[charId];
-    const stats = computeCharacterStats(charId, this.save.characterProgress[charId], this.save.inventory);
+    const stats = computeCharacterStats(
+      charId,
+      this.save.characterProgress[charId],
+      this.save.inventory,
+      this.save.solvedInvestigations
+    );
 
     p.maxHp = stats.maxHp;
     p.maxEnergy = stats.maxEnergy;
@@ -1748,7 +1927,12 @@ export class StrangerThingsEngine {
           target.itemId,
           target.itemQty || 1
         );
+        // Bonus workshop material in every supply chest to fuel crafting & upgrades
+        const chestMatPool = ['scrap_metal', 'alkaline_battery', 'magnetic_tape'];
+        const bonusMatId = chestMatPool[this.save.openedChests.length % chestMatPool.length];
+        this.save.inventory = addItemToInventory(this.save.inventory, bonusMatId, 1);
         const itemDef = ITEM_CATALOG[target.itemId];
+        const bonusMatDef = ITEM_CATALOG[bonusMatId];
         this.spawnParticles(target.x, target.y, 18, '#fbbf24', 130, true);
         this.spawnFloatingText(
           target.x,
@@ -1761,7 +1945,7 @@ export class StrangerThingsEngine {
         this.callbacks.onSoundCue?.('item_pickup');
         this.persistAutoSave();
         this.callbacks.onNotice(
-          `Coletado: ${itemDef?.name || target.itemId} x${target.itemQty || 1}`,
+          `Coletado: ${itemDef?.name || target.itemId} x${target.itemQty || 1} (+1 ${bonusMatDef?.name || 'Material'})`,
           'success'
         );
       }
@@ -2173,7 +2357,8 @@ export class StrangerThingsEngine {
         const stats = computeCharacterStats(
           this.save.activeCharacter,
           this.save.characterProgress[this.save.activeCharacter],
-          this.save.inventory
+          this.save.inventory,
+          this.save.solvedInvestigations
         );
         for (const e of this.enemies) {
           if (e.state === 'ko') continue;
@@ -2325,9 +2510,31 @@ export class StrangerThingsEngine {
       this.spawnParticles(e.x, e.y, 24, '#e11d48', 210, true);
 
       this.save.stats.enemiesDefeated += 1;
+      const prevKills = this.save.enemyKillsByKind || {};
+      this.save.enemyKillsByKind = {
+        ...prevKills,
+        [e.kind]: (prevKills[e.kind] || 0) + 1,
+      };
       this.save.stats.score += e.xpReward * 10;
       this.save.stats.bestScore = Math.max(this.save.stats.bestScore, this.save.stats.score);
       this.grantPartyXp(e.xpReward);
+
+      // Material loot drops for Workshop crafting & gear upgrades
+      const drops = computeEnemyMaterialDrop(e.kind, e.isBoss);
+      for (let dIdx = 0; dIdx < drops.length; dIdx++) {
+        const drop = drops[dIdx];
+        this.save.inventory = addItemToInventory(this.save.inventory, drop.itemId, drop.qty);
+        const matDef = ITEM_CATALOG[drop.itemId];
+        if (matDef) {
+          this.spawnFloatingText(
+            e.x,
+            e.y - 26 - dIdx * 16,
+            `+${drop.qty} ${matDef.name}`,
+            '#93c5fd',
+            false
+          );
+        }
+      }
 
       // Boss defeat handling
       if (e.kind === 'alpha_demogorgon') {
@@ -2377,7 +2584,8 @@ export class StrangerThingsEngine {
     const stats = computeCharacterStats(
       this.save.activeCharacter,
       this.save.characterProgress[this.save.activeCharacter],
-      this.save.inventory
+      this.save.inventory,
+      this.save.solvedInvestigations
     );
     const shieldFactor = p.shieldTimer > 0 ? 0.45 : 1;
     const dmg = Math.max(4, Math.round((rawDamage - stats.defense * 0.45) * shieldFactor));
@@ -2416,11 +2624,18 @@ export class StrangerThingsEngine {
 
   private grantPartyXp(amount: number): void {
     const activeId = this.save.activeCharacter;
-    const res = applyPartyXpGain(this.save.characterProgress, activeId, amount, 0.5);
+    const xpBonus = computeInvestigationBonuses(this.save.solvedInvestigations).xpMultiplierBonus;
+    const boostedAmount = Math.max(1, Math.round(amount * (1 + xpBonus)));
+    const res = applyPartyXpGain(this.save.characterProgress, activeId, boostedAmount, 0.5);
     this.save.characterProgress = res.nextAll;
     const activeProg = res.nextAll[activeId];
     if (res.activeLeveledUp) {
-      const stats = computeCharacterStats(activeId, activeProg, this.save.inventory);
+      const stats = computeCharacterStats(
+        activeId,
+        activeProg,
+        this.save.inventory,
+        this.save.solvedInvestigations
+      );
       this.player.maxHp = stats.maxHp;
       this.player.hp = stats.maxHp;
       this.player.maxEnergy = stats.maxEnergy;
@@ -2585,7 +2800,13 @@ export class StrangerThingsEngine {
     const p = this.player;
     const charId = this.save.activeCharacter;
     const prog = this.save.characterProgress[charId];
-    const stats = computeCharacterStats(charId, prog, this.save.inventory);
+    const stats = computeCharacterStats(
+      charId,
+      prog,
+      this.save.inventory,
+      this.save.solvedInvestigations
+    );
+    const rpgNotifications = countReadyRpgNotifications(this.save);
     const guidance = computeObjectiveGuidance({
       currentMap: this.map.id,
       flags: this.save.flags,
@@ -2648,6 +2869,10 @@ export class StrangerThingsEngine {
       shieldActive: p.shieldTimer > 0,
       speedBuffActive: p.buffSpeedTimer > 0,
       score: this.save.stats.score,
+      rpgBadges: {
+        readySideQuests: rpgNotifications.readySideQuests,
+        readyInvestigations: rpgNotifications.readyInvestigations,
+      },
       minimap: {
         width: this.map.width,
         height: this.map.height,
@@ -2713,7 +2938,8 @@ export class StrangerThingsEngine {
     this.ensureMapTerrainBaked();
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.imageSmoothingEnabled = false;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
 
     const shakeMag = this.reducedMotion ? 0 : this.trauma * this.trauma * 14;
     const shakeX = shakeMag > 0 ? (Math.random() * 2 - 1) * shakeMag : 0;
@@ -2996,12 +3222,21 @@ export class StrangerThingsEngine {
     ctx.globalAlpha = flicker;
     ctx.font = '700 11px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
-    const w = ctx.measureText(label).width + 14;
-    ctx.fillStyle = '#090910';
-    ctx.fillRect(Math.round(x - w / 2), Math.round(y - 11), Math.round(w), 17);
+    const w = ctx.measureText(label).width + 18;
+    const rx = Math.round(x - w / 2);
+    const ry = Math.round(y - 12);
+
+    // Outer volumetric neon tube aura
+    ctx.shadowColor = glow;
+    ctx.shadowBlur = 14;
+    ctx.fillStyle = 'rgba(8, 8, 16, 0.92)';
+    ctx.beginPath();
+    ctx.roundRect(rx, ry, Math.round(w), 19, 3);
+    ctx.fill();
     ctx.strokeStyle = glow;
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(Math.round(x - w / 2), Math.round(y - 11), Math.round(w), 17);
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
     ctx.fillStyle = color;
     ctx.fillText(label, Math.round(x), Math.round(y + 1));
     ctx.restore();
@@ -3263,9 +3498,10 @@ export class StrangerThingsEngine {
     }
     lctx.globalAlpha = 1;
 
-    // Composite darkness mask onto main canvas
+    // Composite smooth atmospheric darkness mask onto main canvas
     this.ctx.save();
-    this.ctx.imageSmoothingEnabled = false;
+    this.ctx.imageSmoothingEnabled = true;
+    this.ctx.imageSmoothingQuality = 'high';
     this.ctx.drawImage(this.lightCanvas, 0, 0, this.viewW, this.viewH);
 
     // Colored neon / crimson light bloom (enabled in High quality)

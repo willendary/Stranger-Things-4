@@ -16,6 +16,11 @@ import {
   validatePuzzleAnswer,
 } from './rules';
 import {
+  computeEnemyMaterialDrop,
+  CRAFTING_RECIPES,
+  SIDE_QUESTS,
+} from './rpgSystems';
+import {
   buildQuests,
   computeCampaignChapter,
   computeObjectiveGuidance,
@@ -25,7 +30,7 @@ import {
   ITEM_CATALOG,
   LORE_DOCUMENTS,
 } from './story';
-import type { GameMapDefinition, MapId } from './types';
+import type { EnemyKind, GameMapDefinition, MapId } from './types';
 
 function computeReachableTiles(map: GameMapDefinition, startTx: number, startTy: number): Set<string> {
   const visited = new Set<string>();
@@ -582,6 +587,36 @@ test('every lore document, dialogue, catalog item, and both side quests are obta
   obtainableItems.add('walkman_tape');
   obtainableItems.add('lab_keycard');
 
+  // Etapa 2 acquisition channels: Workshop crafting recipes, side quest rewards, and enemy drops
+  for (const recipe of CRAFTING_RECIPES) {
+    obtainableItems.add(recipe.outputItemId);
+  }
+  for (const sq of SIDE_QUESTS) {
+    for (const r of sq.reward.items) {
+      obtainableItems.add(r.itemId);
+    }
+  }
+  const allEnemyKinds: EnemyKind[] = [
+    'demodog',
+    'demobat',
+    'thrall',
+    'mind_vine',
+    'demogorgon',
+    'alpha_demogorgon',
+    'vecna',
+  ];
+  for (const kind of allEnemyKinds) {
+    for (const roll of [0.1, 0.55, 0.9]) {
+      for (const drop of computeEnemyMaterialDrop(
+        kind,
+        kind === 'alpha_demogorgon' || kind === 'vecna',
+        roll
+      )) {
+        obtainableItems.add(drop.itemId);
+      }
+    }
+  }
+
   for (const map of Object.values(GAME_MAPS)) {
     for (const item of map.interactables) {
       if (item.documentId) obtainableDocs.add(item.documentId);
@@ -648,12 +683,21 @@ test('all 6 playable characters unlock all 3 skills and benefit from all 3 campa
     assert.equal(pickStats.attack, baseStats.attack + 8 + 6);
     assert.equal(pickStats.speed, baseStats.speed + 10);
 
-    // Unlock every skill node at least once
-    let prog = applyXpGain(save.characterProgress[cid], 1200).next;
-    assert.ok(prog.skillPoints >= 3, `${cid} should earn >= 3 skill points`);
-    for (const skill of CHARACTERS[cid].skills) {
+    // Unlock every Tier 1 skill to rank 2, then unlock every Tier 2 capstone skill
+    let prog = applyXpGain(save.characterProgress[cid], 25000).next;
+    assert.ok(prog.skillPoints >= 9, `${cid} should earn >= 9 skill points`);
+    const tier1Skills = CHARACTERS[cid].skills.filter((s) => (s.tier || 1) === 1);
+    const tier2Skills = CHARACTERS[cid].skills.filter((s) => s.tier === 2);
+    for (const skill of tier1Skills) {
+      for (let r = 0; r < 2; r++) {
+        const res = unlockSkillNode(cid, prog, skill.id);
+        assert.equal(res.success, true, `${cid} should unlock Tier 1 skill ${skill.id}`);
+        prog = res.next;
+      }
+    }
+    for (const skill of tier2Skills) {
       const res = unlockSkillNode(cid, prog, skill.id);
-      assert.equal(res.success, true, `${cid} should unlock skill ${skill.id}`);
+      assert.equal(res.success, true, `${cid} should unlock Tier 2 skill ${skill.id}`);
       prog = res.next;
     }
     const skilledStats = computeCharacterStats(cid, prog, inv);
