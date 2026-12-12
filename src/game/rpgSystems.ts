@@ -3,6 +3,7 @@ import { ITEM_CATALOG, LORE_DOCUMENTS } from './story';
 import type {
   CharacterId,
   EnemyKind,
+  GameDifficulty,
   InventoryItem,
   ItemRarity,
   MapId,
@@ -235,6 +236,42 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
       { itemId: 'rift_crystal', qty: 2 },
     ],
   },
+  {
+    id: 'craft_dimension_x_blade',
+    outputItemId: 'dimension_x_blade',
+    outputQty: 1,
+    category: 'equipment',
+    summary: 'Arma Lendária: +22 ATK, +10% Crítico e +14 Velocidade.',
+    ingredients: [
+      { itemId: 'scrap_metal', qty: 4 },
+      { itemId: 'rift_crystal', qty: 2 },
+      { itemId: 'dimension_shard', qty: 2 },
+    ],
+  },
+  {
+    id: 'craft_vecna_bane_focus',
+    outputItemId: 'vecna_bane_focus',
+    outputQty: 1,
+    category: 'equipment',
+    summary: 'Arma Lendária: +24 ATK, +12% Crítico e +40 Energia Máxima.',
+    ingredients: [
+      { itemId: 'alkaline_battery', qty: 4 },
+      { itemId: 'rift_crystal', qty: 2 },
+      { itemId: 'dimension_shard', qty: 2 },
+    ],
+  },
+  {
+    id: 'craft_hellfire_aegis',
+    outputItemId: 'hellfire_aegis',
+    outputQty: 1,
+    category: 'equipment',
+    summary: 'Acessório Lendário: +15 DEF, +60 Vida Máxima e +10 ATK.',
+    ingredients: [
+      { itemId: 'upside_spore', qty: 3 },
+      { itemId: 'rift_crystal', qty: 2 },
+      { itemId: 'dimension_shard', qty: 2 },
+    ],
+  },
 ];
 
 export function canCraftRecipe(inventory: InventoryItem[], recipeId: string): boolean {
@@ -378,9 +415,16 @@ export function computeEnemyMaterialDrop(
 ): MaterialDrop[] {
   const r = Math.max(0, Math.min(0.9999, roll));
 
-  if (isBoss || enemyKind === 'alpha_demogorgon' || enemyKind === 'vecna') {
+  if (
+    isBoss ||
+    enemyKind === 'alpha_demogorgon' ||
+    enemyKind === 'vecna' ||
+    enemyKind === 'crimson_demogorgon' ||
+    enemyKind === 'henry_echo'
+  ) {
     return [
       { itemId: 'rift_crystal', qty: enemyKind === 'vecna' ? 2 : 1 },
+      { itemId: 'dimension_shard', qty: enemyKind === 'vecna' ? 2 : 1 },
       { itemId: 'upside_spore', qty: 2 },
     ];
   }
@@ -392,6 +436,27 @@ export function computeEnemyMaterialDrop(
           { itemId: 'upside_spore', qty: 1 },
         ]
       : [{ itemId: 'upside_spore', qty: 2 }];
+  }
+
+  if (enemyKind === 'spore_spider') {
+    return r < 0.55
+      ? [
+          { itemId: 'upside_spore', qty: 2 },
+          { itemId: 'dimension_shard', qty: 1 },
+        ]
+      : [{ itemId: 'upside_spore', qty: 2 }];
+  }
+
+  if (enemyKind === 'mist_hound') {
+    if (r < 0.45) return [{ itemId: 'upside_spore', qty: 1 }];
+    if (r < 0.78) return [{ itemId: 'rift_crystal', qty: 1 }];
+    return [{ itemId: 'scrap_metal', qty: 2 }];
+  }
+
+  if (enemyKind === 'bunker_sentry') {
+    if (r < 0.5) return [{ itemId: 'alkaline_battery', qty: 2 }];
+    if (r < 0.85) return [{ itemId: 'scrap_metal', qty: 2 }];
+    return [{ itemId: 'magnetic_tape', qty: 1 }];
   }
 
   if (enemyKind === 'thrall') {
@@ -423,6 +488,8 @@ export interface InvestigationBonus {
   xpMultiplierBonus?: number; // e.g. 0.10 -> +10% XP
   maxEnergyBonus?: number;
   attackBonus?: number;
+  defenseBonus?: number;
+  speedBonus?: number;
   critBonus?: number;
   maxHpBonus?: number;
 }
@@ -465,6 +532,30 @@ export const INVESTIGATIONS: InvestigationDefinition[] = [
     bonus: { maxEnergyBonus: 18 },
   },
   {
+    id: 'inv_byers_signal',
+    title: 'Frequência das Luzes & Arcade',
+    subtitle: 'Cruzamento do Caderno de Will com o Placar de MADMAX',
+    requiredDocIds: ['doc_will_sketchbook', 'doc_arcade_scores'],
+    deductionText:
+      'Os picos eletromagnéticos nos gabinetes do Palace Arcade seguem o mesmo ritmo da parede de luzes dos Byers — antecipando investidas das criaturas em segundos.',
+    bonusLabel: '+12 Velocidade permanente para toda a equipe',
+    rewardXp: 165,
+    rewardScore: 550,
+    bonus: { speedBonus: 12 },
+  },
+  {
+    id: 'inv_hawkins_underground',
+    title: 'Rede Secreta Sob Hawkins',
+    subtitle: 'Ligando Starcourt, Delegacia de Hopper e Biblioteca',
+    requiredDocIds: ['doc_starcourt_manifest', 'doc_hopper_casefile', 'doc_library_blueprint'],
+    deductionText:
+      'A doca clandestina do Starcourt e os dutos históricos sob a Biblioteca alimentam diretamente o antigo Laboratório, formando uma fortaleza subterrânea.',
+    bonusLabel: '+6 Defesa e +20 Vida Máxima para toda a equipe',
+    rewardXp: 240,
+    rewardScore: 850,
+    bonus: { defenseBonus: 6, maxHpBonus: 20 },
+  },
+  {
     id: 'inv_subject_001',
     title: 'Origem do Sujeito 001',
     subtitle: 'Ligando o diário de 1959 ao dossiê do Projeto NINA',
@@ -488,12 +579,62 @@ export const INVESTIGATIONS: InvestigationDefinition[] = [
     rewardScore: 1000,
     bonus: { critBonus: 0.1, maxHpBonus: 22 },
   },
+  {
+    id: 'inv_bunker_protocol',
+    title: 'Protocolo da Chave de Starcourt',
+    subtitle: 'Ligando o Manifesto da Doca ao Manual do Reator',
+    requiredDocIds: ['doc_starcourt_manifest', 'doc_bunker_codes'],
+    deductionText:
+      'A energia desviada do Shopping alimentava o feixe de plasma do Bunker Subterrâneo — dominar a sequência de válvulas estabiliza o fluxo energético dos heróis.',
+    bonusLabel: '+8 Ataque e +20 Energia Máxima para toda a equipe',
+    rewardXp: 290,
+    rewardScore: 1050,
+    bonus: { attackBonus: 8, maxEnergyBonus: 20 },
+  },
+  {
+    id: 'inv_henry_attic',
+    title: 'O Relógio Invertido de 1959',
+    subtitle: 'Cruzamento do Microfilme de 1959 com o Caderno de Henry',
+    requiredDocIds: ['doc_creel_archive', 'doc_henry_journal'],
+    deductionText:
+      'Henry treinou seus poderes no sótão invertendo o compasso do pêndulo — prever suas ondas psíquicas eleva a defesa e os reflexos do grupo.',
+    bonusLabel: '+8 Defesa e +14 Velocidade para toda a equipe',
+    rewardXp: 310,
+    rewardScore: 1150,
+    bonus: { defenseBonus: 8, speedBonus: 14 },
+  },
+  {
+    id: 'inv_submerged_rift',
+    title: 'Corredor Watergate — Pedreira ao Espelho',
+    subtitle: 'Ligando o Laudo da Pedreira, o Sonar do Lago e a Cidade Espelho',
+    requiredDocIds: ['doc_quarry_survey', 'doc_lake_sonar', 'doc_mirror_hawkins'],
+    deductionText:
+      'As fissuras térmicas de Mirkwood convergem no Lago dos Namorados, formando uma ponte submersa até a Hawkins congelada em 1983.',
+    bonusLabel: '+15% de XP e +30 Vida Máxima para toda a equipe',
+    rewardXp: 360,
+    rewardScore: 1350,
+    bonus: { xpMultiplierBonus: 0.15, maxHpBonus: 30 },
+  },
+  {
+    id: 'inv_dimension_x_truth',
+    title: 'A Verdade da Dimensão X',
+    subtitle: 'Unindo o Abismo Primordial, o Núcleo 001 e o Dossiê Final',
+    requiredDocIds: ['doc_dimension_x_log', 'doc_mind_lair_core', 'doc_endgame_dossier'],
+    deductionText:
+      'A Dimensão X existia muito antes de Vecna moldá-la. Dominar esse conhecimento concede maestria máxima contra qualquer ameaça dimensional.',
+    bonusLabel: '+12 Ataque, +8% Crítico e +40 Vida Máxima',
+    rewardXp: 480,
+    rewardScore: 1800,
+    bonus: { attackBonus: 12, critBonus: 0.08, maxHpBonus: 40 },
+  },
 ];
 
 export interface AggregatedInvestigationBonuses {
   xpMultiplierBonus: number;
   maxEnergyBonus: number;
   attackBonus: number;
+  defenseBonus: number;
+  speedBonus: number;
   critBonus: number;
   maxHpBonus: number;
 }
@@ -505,6 +646,8 @@ export function computeInvestigationBonuses(
     xpMultiplierBonus: 0,
     maxEnergyBonus: 0,
     attackBonus: 0,
+    defenseBonus: 0,
+    speedBonus: 0,
     critBonus: 0,
     maxHpBonus: 0,
   };
@@ -516,6 +659,8 @@ export function computeInvestigationBonuses(
     totals.xpMultiplierBonus += inv.bonus.xpMultiplierBonus || 0;
     totals.maxEnergyBonus += inv.bonus.maxEnergyBonus || 0;
     totals.attackBonus += inv.bonus.attackBonus || 0;
+    totals.defenseBonus += inv.bonus.defenseBonus || 0;
+    totals.speedBonus += inv.bonus.speedBonus || 0;
     totals.critBonus += inv.bonus.critBonus || 0;
     totals.maxHpBonus += inv.bonus.maxHpBonus || 0;
   }
@@ -798,6 +943,556 @@ export const SIDE_QUESTS: SideQuestDefinition[] = [
       };
     },
   },
+  // --- ETAPA 3: +12 MISSÕES SECUNDÁRIAS NARRATIVAS (HAWKINS VIVO) ---
+  {
+    id: 'sq_arcade_highscore',
+    title: 'Interferência no Palace Arcade',
+    regionLabel: 'Palace Arcade',
+    targetMap: 'arcade_interior',
+    summary: 'Encontre Murray no Palace Arcade e ative o modo secreto do fliperama Dig Dug.',
+    reward: {
+      xp: 160,
+      score: 520,
+      items: [
+        { itemId: 'alkaline_battery', qty: 2 },
+        { itemId: 'magnetic_tape', qty: 1 },
+      ],
+    },
+    getProgress: (save) => {
+      const done =
+        (save.flags.met_murray_arcade ? 1 : 0) +
+        (save.solvedPuzzles.includes('arcade_cipher') || save.flags.arcade_cipher_solved ? 1 : 0);
+      return {
+        current: done,
+        target: 2,
+        stepLabel: 'Falar com Murray e decifrar o Fliperama Dig Dug',
+      };
+    },
+  },
+  {
+    id: 'sq_arcade_madmax',
+    title: 'O Recorde de MADMAX',
+    regionLabel: 'Palace Arcade',
+    targetMap: 'arcade_interior',
+    summary: 'Leia o Placar de MADMAX e abra o Balcão de Prêmios no interior do Palace Arcade.',
+    reward: {
+      xp: 145,
+      score: 480,
+      items: [
+        { itemId: 'scrap_metal', qty: 3 },
+        { itemId: 'new_coke', qty: 2 },
+      ],
+    },
+    getProgress: (save) => {
+      const done =
+        (save.collectedDocuments.includes('doc_arcade_scores') ? 1 : 0) +
+        (save.openedChests.includes('chest_arcade_1') ? 1 : 0);
+      return {
+        current: done,
+        target: 2,
+        stepLabel: 'Ler o Placar MADMAX e abrir o Balcão de Prêmios',
+      };
+    },
+  },
+  {
+    id: 'sq_starcourt_scoops',
+    title: 'Operação Scoops Ahoy',
+    regionLabel: 'Shopping Starcourt',
+    targetMap: 'starcourt_mall',
+    summary: 'Converse com Robin no Starcourt Mall e recupere o Manifesto de Carga na doca norte.',
+    reward: {
+      xp: 185,
+      score: 600,
+      items: [
+        { itemId: 'starcourt_ration', qty: 1 },
+        { itemId: 'upside_spore', qty: 2 },
+      ],
+    },
+    getProgress: (save) => {
+      const done =
+        (save.flags.met_robin_starcourt ? 1 : 0) +
+        (save.collectedDocuments.includes('doc_starcourt_manifest') ? 1 : 0);
+      return {
+        current: done,
+        target: 2,
+        stepLabel: 'Falar com Robin no Starcourt e coletar o Manifesto',
+      };
+    },
+  },
+  {
+    id: 'sq_starcourt_erica',
+    title: 'Dutos de Ventilação da Erica',
+    regionLabel: 'Shopping Starcourt',
+    targetMap: 'starcourt_mall',
+    summary: 'Encontre Erica Sinclair na praça de alimentação e saqueie o Armário da Scoops Ahoy.',
+    reward: {
+      xp: 165,
+      score: 540,
+      items: [
+        { itemId: 'alkaline_battery', qty: 3 },
+        { itemId: 'eggo', qty: 2 },
+      ],
+    },
+    getProgress: (save) => {
+      const done =
+        (save.flags.met_erica_starcourt ? 1 : 0) +
+        (save.openedChests.includes('chest_starcourt_1') ? 1 : 0);
+      return {
+        current: done,
+        target: 2,
+        stepLabel: 'Falar com Erica e abrir o Armário da Scoops Ahoy',
+      };
+    },
+  },
+  {
+    id: 'sq_starcourt_dock',
+    title: 'Limpeza na Doca de Starcourt',
+    regionLabel: 'Shopping Starcourt',
+    targetMap: 'starcourt_mall',
+    summary: 'Descubra o Shopping Starcourt e derrote 8 criaturas hostis na região de Hawkins.',
+    reward: {
+      xp: 210,
+      score: 700,
+      items: [
+        { itemId: 'upside_spore', qty: 2 },
+        { itemId: 'rift_crystal', qty: 1 },
+      ],
+    },
+    getProgress: (save) => {
+      const visited = save.discoveredMaps.includes('starcourt_mall') ? 1 : 0;
+      const kills = Math.min(8, save.stats.enemiesDefeated);
+      return {
+        current: visited + kills,
+        target: 9,
+        stepLabel: 'Entrar no Starcourt + derrotar 8 criaturas',
+      };
+    },
+  },
+  {
+    id: 'sq_police_evidence',
+    title: 'Arquivos do Chefe Hopper',
+    regionLabel: 'Delegacia de Hawkins',
+    targetMap: 'police_station',
+    summary: 'Visite o escritório de Hopper na Delegacia e recupere a Pasta Confidencial de 1959.',
+    reward: {
+      xp: 175,
+      score: 580,
+      items: [
+        { itemId: 'scrap_metal', qty: 3 },
+        { itemId: 'medkit', qty: 2 },
+      ],
+    },
+    getProgress: (save) => {
+      const done =
+        (save.flags.met_hopper_station ? 1 : 0) +
+        (save.collectedDocuments.includes('doc_hopper_casefile') ? 1 : 0);
+      return {
+        current: done,
+        target: 2,
+        stepLabel: 'Falar com Hopper na Delegacia e ler a Pasta 1959',
+      };
+    },
+  },
+  {
+    id: 'sq_police_vault',
+    title: 'Sala de Evidências de Hawkins',
+    regionLabel: 'Delegacia de Hawkins',
+    targetMap: 'police_station',
+    summary: 'Abra o Cofre de Evidências na Delegacia e reúna 6 documentos no Diário.',
+    reward: {
+      xp: 215,
+      score: 720,
+      items: [
+        { itemId: 'magnetic_tape', qty: 2 },
+        { itemId: 'psychic_ampoule', qty: 1 },
+      ],
+    },
+    getProgress: (save) => {
+      const vault = save.openedChests.includes('chest_police_1') ? 1 : 0;
+      const docs = Math.min(6, save.collectedDocuments.length);
+      return {
+        current: vault + docs,
+        target: 7,
+        stepLabel: 'Abrir o Cofre da Delegacia + coletar 6 documentos',
+      };
+    },
+  },
+  {
+    id: 'sq_byers_lights',
+    title: 'Luzes na Parede dos Byers',
+    regionLabel: 'Casa dos Byers',
+    targetMap: 'byers_house',
+    summary: 'Converse com Joyce na Casa dos Byers e resolva o enigma da Parede de Luzes de Natal.',
+    reward: {
+      xp: 195,
+      score: 640,
+      items: [
+        { itemId: 'walkman_tape', qty: 1 },
+        { itemId: 'upside_spore', qty: 2 },
+      ],
+    },
+    getProgress: (save) => {
+      const done =
+        (save.flags.met_joyce_byers ? 1 : 0) +
+        (save.solvedPuzzles.includes('byers_lights') || save.flags.byers_lights_solved ? 1 : 0);
+      return {
+        current: done,
+        target: 2,
+        stepLabel: 'Falar com Joyce em casa e decifrar as Luzes de Natal',
+      };
+    },
+  },
+  {
+    id: 'sq_byers_sketchbook',
+    title: 'Visões de Will Byers',
+    regionLabel: 'Casa dos Byers',
+    targetMap: 'byers_house',
+    summary: 'Recupere o Caderno de Desenhos de Will e abra a Caixa de Ferramentas no Galpão.',
+    reward: {
+      xp: 170,
+      score: 560,
+      items: [
+        { itemId: 'scrap_metal', qty: 3 },
+        { itemId: 'alkaline_battery', qty: 2 },
+      ],
+    },
+    getProgress: (save) => {
+      const done =
+        (save.collectedDocuments.includes('doc_will_sketchbook') ? 1 : 0) +
+        (save.openedChests.includes('chest_byers_1') ? 1 : 0);
+      return {
+        current: done,
+        target: 2,
+        stepLabel: 'Ler o Caderno de Will e explorar o Galpão dos Byers',
+      };
+    },
+  },
+  {
+    id: 'sq_library_owens',
+    title: 'Microfilmes de 1959',
+    regionLabel: 'Biblioteca Pública',
+    targetMap: 'hawkins_library',
+    summary: 'Encontre o Dr. Sam Owens na Biblioteca Pública e leia o Microfilme do Hawkins Herald.',
+    reward: {
+      xp: 185,
+      score: 620,
+      items: [
+        { itemId: 'magnetic_tape', qty: 2 },
+        { itemId: 'starcourt_ration', qty: 1 },
+      ],
+    },
+    getProgress: (save) => {
+      const done =
+        (save.flags.met_owens_library ? 1 : 0) +
+        (save.collectedDocuments.includes('doc_creel_archive') ? 1 : 0);
+      return {
+        current: done,
+        target: 2,
+        stepLabel: 'Falar com Dr. Owens e coletar o Microfilme 1959',
+      };
+    },
+  },
+  {
+    id: 'sq_library_tunnels',
+    title: 'Cartografia Subterrânea',
+    regionLabel: 'Biblioteca Pública',
+    targetMap: 'hawkins_library',
+    summary: 'Recupere a Planta Subterrânea na Biblioteca e abra o Arquivo Trancado.',
+    reward: {
+      xp: 225,
+      score: 760,
+      items: [
+        { itemId: 'rift_crystal', qty: 1 },
+        { itemId: 'upside_spore', qty: 2 },
+      ],
+    },
+    getProgress: (save) => {
+      const done =
+        (save.collectedDocuments.includes('doc_library_blueprint') ? 1 : 0) +
+        (save.openedChests.includes('chest_library_1') ? 1 : 0);
+      return {
+        current: done,
+        target: 2,
+        stepLabel: 'Coletar a Planta Subterrânea e abrir o Arquivo Trancado',
+      };
+    },
+  },
+  {
+    id: 'sq_hawkins_explorer',
+    title: 'Hawkins Vivo — Rota Completa',
+    regionLabel: 'Toda Hawkins',
+    targetMap: 'hawkins',
+    summary: 'Descubra os 5 novos interiores de Hawkins: Arcade, Starcourt, Delegacia, Casa dos Byers e Biblioteca.',
+    reward: {
+      xp: 340,
+      score: 1250,
+      items: [
+        { itemId: 'rift_crystal', qty: 2 },
+        { itemId: 'psychic_ampoule', qty: 2 },
+      ],
+    },
+    getProgress: (save) => {
+      const targets: MapId[] = [
+        'arcade_interior',
+        'starcourt_mall',
+        'police_station',
+        'byers_house',
+        'hawkins_library',
+      ];
+      const found = targets.filter((id) => save.discoveredMaps.includes(id)).length;
+      return {
+        current: found,
+        target: 5,
+        stepLabel: 'Novas regiões de Hawkins descobertas',
+      };
+    },
+  },
+  // --- ETAPAS 4 & 5: +10 MISSÕES SECUNDÁRIAS DOS ATOS III, IV, V & DIMENSÃO X ---
+  {
+    id: 'sq_mirkwood_depths',
+    title: 'Expedição na Pedreira Nebulosa',
+    regionLabel: 'Profundezas de Mirkwood',
+    targetMap: 'mirkwood_depths',
+    summary: 'Explore as Profundezas de Mirkwood, leia o Laudo Geológico e abra a Caixa de Exploração.',
+    reward: {
+      xp: 260,
+      score: 880,
+      items: [
+        { itemId: 'dimension_shard', qty: 1 },
+        { itemId: 'starcourt_ration', qty: 2 },
+      ],
+    },
+    getProgress: (save) => {
+      const done =
+        (save.collectedDocuments.includes('doc_quarry_survey') ? 1 : 0) +
+        (save.openedChests.includes('chest_depths_1') ? 1 : 0);
+      return {
+        current: done,
+        target: 2,
+        stepLabel: 'Ler o Laudo da Pedreira e abrir a Caixa de Exploração',
+      };
+    },
+  },
+  {
+    id: 'sq_bunker_reactor',
+    title: 'Sabotagem no Reator de Starcourt',
+    regionLabel: 'Bunker de Starcourt',
+    targetMap: 'russian_bunker',
+    summary: 'Encontre Murray no Bunker Subterrâneo e desligue o Painel de Resfriamento do Reator.',
+    reward: {
+      xp: 310,
+      score: 1050,
+      items: [
+        { itemId: 'rift_crystal', qty: 1 },
+        { itemId: 'psychic_ampoule', qty: 2 },
+      ],
+    },
+    getProgress: (save) => {
+      const done =
+        (save.flags.met_murray_bunker ? 1 : 0) +
+        (save.solvedPuzzles.includes('bunker_reactor') || save.flags.bunker_reactor_solved ? 1 : 0);
+      return {
+        current: done,
+        target: 2,
+        stepLabel: 'Falar com Murray e resolver o Painel do Reator',
+      };
+    },
+  },
+  {
+    id: 'sq_crimson_demogorgon',
+    title: 'A Fera do Setor B',
+    regionLabel: 'Bunker de Starcourt',
+    targetMap: 'russian_bunker',
+    summary: 'Derrote o sub-chefe Demogorgon Carmesim nas profundezas do Bunker de Starcourt.',
+    reward: {
+      xp: 380,
+      score: 1400,
+      items: [
+        { itemId: 'dimension_shard', qty: 2 },
+        { itemId: 'rift_crystal', qty: 1 },
+      ],
+    },
+    getProgress: (save) => {
+      const done =
+        save.defeatedBosses.includes('crimson_demogorgon') ||
+        !!save.flags.crimson_demogorgon_defeated ||
+        (save.enemyKillsByKind?.crimson_demogorgon || 0) >= 1
+          ? 1
+          : 0;
+      return {
+        current: done,
+        target: 1,
+        stepLabel: 'Derrotar o Demogorgon Carmesim no Bunker',
+      };
+    },
+  },
+  {
+    id: 'sq_creel_attic',
+    title: 'Segredos do Sótão Creel',
+    regionLabel: 'Sótão da Casa Creel',
+    targetMap: 'creel_attic',
+    summary: 'Leia o Caderno Sombrio de Henry Creel e solucione o Carrilhão Invertido do Sótão.',
+    reward: {
+      xp: 330,
+      score: 1120,
+      items: [
+        { itemId: 'walkman_tape', qty: 2 },
+        { itemId: 'dimension_shard', qty: 1 },
+      ],
+    },
+    getProgress: (save) => {
+      const done =
+        (save.collectedDocuments.includes('doc_henry_journal') ? 1 : 0) +
+        (save.solvedPuzzles.includes('creel_attic_chimes') || save.flags.creel_attic_chimes_solved ? 1 : 0);
+      return {
+        current: done,
+        target: 2,
+        stepLabel: 'Ler o Caderno de Henry e resolver o Carrilhão Invertido',
+      };
+    },
+  },
+  {
+    id: 'sq_henry_echo',
+    title: 'Quebrando o Eco de 001',
+    regionLabel: 'Sótão da Casa Creel',
+    targetMap: 'creel_attic',
+    summary: 'Derrote o sub-chefe Eco de Henry no Sótão da Casa Creel.',
+    reward: {
+      xp: 410,
+      score: 1500,
+      items: [
+        { itemId: 'dimension_shard', qty: 2 },
+        { itemId: 'psychic_ampoule', qty: 2 },
+      ],
+    },
+    getProgress: (save) => {
+      const done =
+        save.defeatedBosses.includes('henry_echo') ||
+        !!save.flags.henry_echo_defeated ||
+        (save.enemyKillsByKind?.henry_echo || 0) >= 1
+          ? 1
+          : 0;
+      return {
+        current: done,
+        target: 1,
+        stepLabel: 'Derrotar o Eco de Henry (001)',
+      };
+    },
+  },
+  {
+    id: 'sq_lovers_lake',
+    title: 'Mistério de Watergate',
+    regionLabel: 'Lago dos Namorados',
+    targetMap: 'lovers_lake_rift',
+    summary: 'Fale com Robin na margem do Lago dos Namorados e recupere a Leitura de Sonar.',
+    reward: {
+      xp: 290,
+      score: 960,
+      items: [
+        { itemId: 'rift_crystal', qty: 1 },
+        { itemId: 'starcourt_ration', qty: 2 },
+      ],
+    },
+    getProgress: (save) => {
+      const done =
+        (save.flags.met_robin_lake ? 1 : 0) +
+        (save.collectedDocuments.includes('doc_lake_sonar') ? 1 : 0);
+      return {
+        current: done,
+        target: 2,
+        stepLabel: 'Falar com Robin e ler o Sonar de Watergate',
+      };
+    },
+  },
+  {
+    id: 'sq_dynamic_rifts',
+    title: 'Selador de Fendas Dinâmicas',
+    regionLabel: 'Várias Regiões',
+    targetMap: 'lovers_lake_rift',
+    summary: 'Purifique e sele 3 Fendas Dinâmicas instáveis espalhadas entre Mirkwood e o Abismo.',
+    reward: {
+      xp: 440,
+      score: 1650,
+      items: [
+        { itemId: 'dimension_shard', qty: 2 },
+        { itemId: 'rift_crystal', qty: 2 },
+      ],
+    },
+    getProgress: (save) => ({
+      current: Math.min(3, (save.clearedRifts || []).length),
+      target: 3,
+      stepLabel: 'Fendas dinâmicas purificadas',
+    }),
+  },
+  {
+    id: 'sq_upside_down_town',
+    title: 'Ecos da Hawkins Invertida',
+    regionLabel: 'Hawkins Invertida',
+    targetMap: 'upside_down_town',
+    summary: 'Encontre o Eco do Dr. Owens em Hawkins Invertida e recupere a Crônica da Cidade Espelho.',
+    reward: {
+      xp: 390,
+      score: 1450,
+      items: [
+        { itemId: 'dimension_shard', qty: 2 },
+        { itemId: 'psychic_ampoule', qty: 2 },
+      ],
+    },
+    getProgress: (save) => {
+      const done =
+        (save.flags.met_owens_mirror ? 1 : 0) +
+        (save.collectedDocuments.includes('doc_mirror_hawkins') ? 1 : 0);
+      return {
+        current: done,
+        target: 2,
+        stepLabel: 'Falar com o Eco de Owens e ler a Crônica Espelho',
+      };
+    },
+  },
+  {
+    id: 'sq_dimension_x',
+    title: 'Cartógrafo da Dimensão X',
+    regionLabel: 'Dimensão X & Santuário',
+    targetMap: 'dimension_x',
+    summary: 'Descubra todas as 3 zonas finais do Endgame: Hawkins Invertida, Dimensão X e Santuário da Mente.',
+    reward: {
+      xp: 520,
+      score: 2100,
+      items: [
+        { itemId: 'dimension_shard', qty: 3 },
+        { itemId: 'rift_crystal', qty: 2 },
+      ],
+    },
+    getProgress: (save) => {
+      const targets: MapId[] = ['upside_down_town', 'dimension_x', 'mind_lair'];
+      const found = targets.filter((id) => save.discoveredMaps.includes(id)).length;
+      return {
+        current: found,
+        target: 3,
+        stepLabel: 'Zonas do Endgame dimensional descobertas',
+      };
+    },
+  },
+  {
+    id: 'sq_survival_veteran',
+    title: 'Sobrevivente das Ondas da Fenda',
+    regionLabel: 'Arena — Dimensão X',
+    targetMap: 'dimension_x',
+    summary: 'Conclua pelo menos 3 ondas no Modo Sobrevivência (Ondas da Fenda).',
+    reward: {
+      xp: 580,
+      score: 2500,
+      items: [
+        { itemId: 'dimension_shard', qty: 3 },
+        { itemId: 'psychic_ampoule', qty: 3 },
+      ],
+    },
+    getProgress: (save) => ({
+      current: Math.min(3, save.survivalBestWave || 0),
+      target: 3,
+      stepLabel: 'Melhor marca no Modo Sobrevivência (Ondas)',
+    }),
+  },
 ];
 
 export interface SideQuestStatus {
@@ -868,18 +1563,347 @@ export function claimSideQuestReward(
 }
 
 /* -------------------------------------------------------------------------- */
-/* 8. HUD NOTIFICATION COUNTERS                                               */
+/* 8. HUNTING CONTRACTS (CONTRATOS DE CAÇA — ENDGAME)                         */
+/* -------------------------------------------------------------------------- */
+export interface HuntingContractDefinition {
+  id: string;
+  title: string;
+  targetKind: EnemyKind;
+  targetLabel: string;
+  targetCount: number;
+  regionHint: string;
+  targetMap: MapId;
+  reward: SideQuestReward;
+}
+
+export const HUNTING_CONTRACTS: HuntingContractDefinition[] = [
+  {
+    id: 'hc_mist_hounds',
+    title: 'Caçada na Névoa',
+    targetKind: 'mist_hound',
+    targetLabel: 'Cães da Névoa',
+    targetCount: 4,
+    regionHint: 'Profundezas de Mirkwood / Lago',
+    targetMap: 'mirkwood_depths',
+    reward: {
+      xp: 240,
+      score: 850,
+      items: [
+        { itemId: 'rift_crystal', qty: 1 },
+        { itemId: 'starcourt_ration', qty: 2 },
+      ],
+    },
+  },
+  {
+    id: 'hc_bunker_sentries',
+    title: 'Desarme do Setor B',
+    targetKind: 'bunker_sentry',
+    targetLabel: 'Sentinelas do Bunker',
+    targetCount: 4,
+    regionHint: 'Bunker Subterrâneo de Starcourt',
+    targetMap: 'russian_bunker',
+    reward: {
+      xp: 260,
+      score: 900,
+      items: [
+        { itemId: 'alkaline_battery', qty: 4 },
+        { itemId: 'scrap_metal', qty: 4 },
+      ],
+    },
+  },
+  {
+    id: 'hc_spore_spiders',
+    title: 'Aracnofobia na Colmeia',
+    targetKind: 'spore_spider',
+    targetLabel: 'Aranhas de Esporos',
+    targetCount: 5,
+    regionHint: 'Sótão Creel / Dimensão X',
+    targetMap: 'creel_attic',
+    reward: {
+      xp: 310,
+      score: 1100,
+      items: [
+        { itemId: 'upside_spore', qty: 3 },
+        { itemId: 'dimension_shard', qty: 1 },
+      ],
+    },
+  },
+  {
+    id: 'hc_demogorgons',
+    title: 'Predadores da Fenda',
+    targetKind: 'demogorgon',
+    targetLabel: 'Demogorgons',
+    targetCount: 4,
+    regionHint: 'Starcourt / Lago / Hawkins Invertida',
+    targetMap: 'lovers_lake_rift',
+    reward: {
+      xp: 340,
+      score: 1250,
+      items: [
+        { itemId: 'rift_crystal', qty: 2 },
+        { itemId: 'psychic_ampoule', qty: 1 },
+      ],
+    },
+  },
+  {
+    id: 'hc_alpha_hunt',
+    title: 'Recompensa: O Alfa Subterrâneo',
+    targetKind: 'alpha_demogorgon',
+    targetLabel: 'Demogorgon Alfa',
+    targetCount: 1,
+    regionHint: 'Túneis Subterrâneos',
+    targetMap: 'underground',
+    reward: {
+      xp: 380,
+      score: 1450,
+      items: [
+        { itemId: 'rift_crystal', qty: 2 },
+        { itemId: 'dimension_shard', qty: 1 },
+      ],
+    },
+  },
+  {
+    id: 'hc_crimson_demogorgon',
+    title: 'Recompensa: Demogorgon Carmesim',
+    targetKind: 'crimson_demogorgon',
+    targetLabel: 'Demogorgon Carmesim',
+    targetCount: 1,
+    regionHint: 'Bunker de Starcourt / Dimensão X',
+    targetMap: 'russian_bunker',
+    reward: {
+      xp: 450,
+      score: 1750,
+      items: [
+        { itemId: 'dimension_shard', qty: 2 },
+        { itemId: 'psychic_ampoule', qty: 2 },
+      ],
+    },
+  },
+  {
+    id: 'hc_henry_echo',
+    title: 'Recompensa: Eco de Henry (001)',
+    targetKind: 'henry_echo',
+    targetLabel: 'Eco de Henry',
+    targetCount: 1,
+    regionHint: 'Sótão Creel / Santuário da Mente',
+    targetMap: 'creel_attic',
+    reward: {
+      xp: 490,
+      score: 1950,
+      items: [
+        { itemId: 'dimension_shard', qty: 2 },
+        { itemId: 'walkman_tape', qty: 2 },
+      ],
+    },
+  },
+  {
+    id: 'hc_vecna_slayer',
+    title: 'Contrato Supremo: Queda de Vecna',
+    targetKind: 'vecna',
+    targetLabel: 'Vecna (001)',
+    targetCount: 1,
+    regionHint: 'O Mundo Invertido',
+    targetMap: 'upside_down',
+    reward: {
+      xp: 700,
+      score: 3000,
+      items: [
+        { itemId: 'hawkins_chronometer', qty: 1 },
+        { itemId: 'dimension_shard', qty: 3 },
+      ],
+    },
+  },
+];
+
+export interface HuntingContractStatus {
+  definition: HuntingContractDefinition;
+  current: number;
+  target: number;
+  completed: boolean;
+  claimed: boolean;
+  readyToClaim: boolean;
+}
+
+export function evaluateHuntingContracts(save: SaveGameData): HuntingContractStatus[] {
+  const claimedSet = new Set(save.huntingContractsClaimed || []);
+  return HUNTING_CONTRACTS.map((definition) => {
+    const killsFromMap = save.enemyKillsByKind?.[definition.targetKind] || 0;
+    const bossFallback =
+      (definition.targetKind === 'alpha_demogorgon' &&
+        save.defeatedBosses.includes('alpha_demogorgon')) ||
+      (definition.targetKind === 'crimson_demogorgon' &&
+        save.defeatedBosses.includes('crimson_demogorgon')) ||
+      (definition.targetKind === 'henry_echo' && save.defeatedBosses.includes('henry_echo')) ||
+      (definition.targetKind === 'vecna' && save.defeatedBosses.includes('vecna'))
+        ? 1
+        : 0;
+    const current = Math.min(definition.targetCount, Math.max(killsFromMap, bossFallback));
+    const completed = current >= definition.targetCount;
+    const claimed = claimedSet.has(definition.id);
+    return {
+      definition,
+      current,
+      target: definition.targetCount,
+      completed,
+      claimed,
+      readyToClaim: completed && !claimed,
+    };
+  });
+}
+
+export function claimHuntingContract(
+  save: SaveGameData,
+  contractId: string
+): {
+  success: boolean;
+  nextSave: SaveGameData;
+  rewardXp: number;
+  definition?: HuntingContractDefinition;
+} {
+  const statuses = evaluateHuntingContracts(save);
+  const target = statuses.find((c) => c.definition.id === contractId);
+  if (!target || !target.readyToClaim) {
+    return { success: false, nextSave: save, rewardXp: 0 };
+  }
+
+  let nextInventory = save.inventory;
+  for (const rewardItem of target.definition.reward.items) {
+    nextInventory = addCatalogItem(nextInventory, rewardItem.itemId, rewardItem.qty);
+  }
+  const prevClaimed = save.huntingContractsClaimed || [];
+  const nextScore = save.stats.score + target.definition.reward.score;
+
+  return {
+    success: true,
+    rewardXp: target.definition.reward.xp,
+    definition: target.definition,
+    nextSave: {
+      ...save,
+      inventory: nextInventory,
+      huntingContractsClaimed: [...prevClaimed, contractId],
+      stats: {
+        ...save.stats,
+        score: nextScore,
+        bestScore: Math.max(save.stats.bestScore, nextScore),
+      },
+    },
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* 9. DIFFICULTY PRESETS & NEW GAME+ (NG+ PESADELO)                           */
+/* -------------------------------------------------------------------------- */
+export const DIFFICULTY_META: Record<
+  GameDifficulty,
+  {
+    label: string;
+    subtitle: string;
+    enemyHpMult: number;
+    enemyDamageMult: number;
+    xpMult: number;
+    scoreMult: number;
+  }
+> = {
+  historia: {
+    label: 'História',
+    subtitle: 'Foco em narrativa e exploração (-25% HP/dano inimigo)',
+    enemyHpMult: 0.75,
+    enemyDamageMult: 0.72,
+    xpMult: 1.0,
+    scoreMult: 0.85,
+  },
+  normal: {
+    label: 'Normal',
+    subtitle: 'Equilíbrio oficial de campanha 20h em Hawkins',
+    enemyHpMult: 1.0,
+    enemyDamageMult: 1.0,
+    xpMult: 1.0,
+    scoreMult: 1.0,
+  },
+  pesadelo: {
+    label: 'Pesadelo',
+    subtitle: 'Desafio extremo do Mundo Invertido (+45% HP/dano, +35% XP)',
+    enemyHpMult: 1.45,
+    enemyDamageMult: 1.4,
+    xpMult: 1.35,
+    scoreMult: 1.5,
+  },
+};
+
+export function getDifficultyMultipliers(
+  difficulty: GameDifficulty = 'normal',
+  ngPlusCycle = 0
+): {
+  enemyHpMult: number;
+  enemyDamageMult: number;
+  xpMult: number;
+  scoreMult: number;
+} {
+  const base = DIFFICULTY_META[difficulty] ?? DIFFICULTY_META.normal;
+  const cycle = Math.max(0, Math.min(10, Math.floor(ngPlusCycle || 0)));
+  const ngHpBoost = 1 + cycle * 0.35;
+  const ngDmgBoost = 1 + cycle * 0.25;
+  const ngXpBoost = 1 + cycle * 0.25;
+  const ngScoreBoost = 1 + cycle * 0.35;
+  return {
+    enemyHpMult: Number((base.enemyHpMult * ngHpBoost).toFixed(3)),
+    enemyDamageMult: Number((base.enemyDamageMult * ngDmgBoost).toFixed(3)),
+    xpMult: Number((base.xpMult * ngXpBoost).toFixed(3)),
+    scoreMult: Number((base.scoreMult * ngScoreBoost).toFixed(3)),
+  };
+}
+
+/**
+ * Starts a New Game+ (NG+ Pesadelo) cycle preserving hero levels, skills, gear tiers,
+ * relics, crafting inventory, investigations, and survival records while resetting world
+ * chapters, puzzles, chests, bosses, and dynamic rifts for a fresh escalated replay.
+ */
+export function createNewGamePlusSave(save: SaveGameData): SaveGameData {
+  const nextCycle = Math.min(10, (save.ngPlusCycle || 0) + 1);
+  // Keep all equipment, consumables, and materials; remove key items like lab_keycard
+  const preservedInventory = save.inventory.filter((item) => item.category !== 'key');
+
+  return {
+    ...save,
+    savedAt: new Date().toISOString(),
+    currentMap: 'hawkins',
+    playerX: 17 * 48,
+    playerY: 13.5 * 48,
+    chapter: 1,
+    difficulty: 'pesadelo',
+    ngPlusCycle: nextCycle,
+    flags: {},
+    discoveredMaps: ['hawkins'],
+    openedChests: [],
+    solvedPuzzles: [],
+    defeatedBosses: [],
+    clearedRifts: [],
+    huntingContractsClaimed: [],
+    inventory: preservedInventory,
+    stats: {
+      ...save.stats,
+      score: save.stats.score,
+      bestScore: Math.max(save.stats.bestScore, save.stats.score),
+    },
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* 10. HUD NOTIFICATION COUNTERS                                              */
 /* -------------------------------------------------------------------------- */
 export function countReadyRpgNotifications(save: SaveGameData): {
   readySideQuests: number;
   readyInvestigations: number;
+  readyContracts: number;
   total: number;
 } {
   const readySideQuests = evaluateSideQuests(save).filter((q) => q.readyToClaim).length;
   const readyInvestigations = evaluateInvestigations(save).filter((i) => i.readyToSolve).length;
+  const readyContracts = evaluateHuntingContracts(save).filter((c) => c.readyToClaim).length;
   return {
     readySideQuests,
     readyInvestigations,
-    total: readySideQuests + readyInvestigations,
+    readyContracts,
+    total: readySideQuests + readyInvestigations + readyContracts,
   };
 }

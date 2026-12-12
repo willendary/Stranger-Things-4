@@ -11,10 +11,10 @@
 | :--- | :--- | :--- | :--- |
 | **Etapa 1** | **Revolução Visual HD** (texturas ilustradas reais de cenário, carros/árvores/prédios detalhados, retratos 128×128 pintados, iluminação cinemática e reflexos úmidos) | ~45 min (base v1.0 com visual v2.0) | **Concluída** |
 | **Etapa 2** | **Sistemas Profundos de RPG** (Missões Secundárias, Diário de Investigação/Quadro de Pistas, Oficina de Crafting & Upgrades de Armas/Equipamentos, Raridade de Loot e Economia de Sucata/Baterias) | ~3–4 horas | **Concluída** |
-| **Etapa 3** | **Atos I e II Expandidos — Hawkins Vivo** (Novos interiores e regiões exploráveis: Starcourt Mall, Delegacia do Hopper, Casa dos Byers, Biblioteca de Hawkins, interior do Palace Arcade; +12 missões secundárias e novos NPCs) | ~8–9 horas | Próxima |
-| **Etapa 4** | **Atos III e IV Expandidos — Mirkwood Profunda, Bunker & Casa Creel Completa** (Cavernas de Mirkwood, Bunker de Starcourt, Sótão/Porão da Casa Creel, novos puzzles investigativos, 4 novos inimigos e 2 sub-chefes) | ~13–14 horas | Planejada |
-| **Etapa 5** | **Ato V Expandido & Endgame — Dimensão X e Fendas Dinâmicas** (Camadas Profundas do Mundo Invertido, Dimensão X, Contratos de Caça a Demogorgons, Arena de Sobrevivência por Ondas, Relíquias Lendárias e Nova Campanha+ com dificuldade Pesadelo) | **~18–22 horas** | Planejada |
-| **Etapa 6** | **Balanceamento 20h, Polimento v2.0 & Release** (Curva de XP/níveis 1→30, auditoria completa de saves e migração v1→v2, captura de screenshots v2.0, QA automatizado + E2E e tag `v2.0.0`) | **~20 horas (validado)** | Planejada |
+| **Etapa 3** | **Atos I e II Expandidos — Hawkins Vivo** (Novos interiores e regiões exploráveis: Starcourt Mall, Delegacia do Hopper, Casa dos Byers, Biblioteca de Hawkins, interior do Palace Arcade; +12 missões secundárias e novos NPCs) | ~8–9 horas | **Concluída** |
+| **Etapa 4** | **Atos III e IV Expandidos — Mirkwood Profunda, Bunker & Casa Creel Completa** (Pedreira de Mirkwood, Bunker Soviético, Sótão Creel, Fenda de Lover's Lake, 2 novos enigmas, 5 novos inimigos e 2 sub-chefes) | ~13–14 horas | **Concluída** |
+| **Etapa 5** | **Ato V Expandido & Endgame — Dimensão X e Fendas Dinâmicas** (Hawkins Invertida, Dimensão X, Santuário Mental, 8 Contratos de Caça, 5 Fendas Dinâmicas, Arena Sobrevivência por Ondas, 4 Relíquias Lendárias e NG+ Pesadelo) | **~18–22 horas** | **Concluída** |
+| **Etapa 6** | **Balanceamento 20h, Polimento v2.0 & Release** (3 dificuldades, curva XP 1→30, migração v1→v2, screenshots v2.0, 82 testes automatizados + E2E e versão `v2.0.0`) | **~20 horas (validado)** | **Concluída** |
 
 ---
 

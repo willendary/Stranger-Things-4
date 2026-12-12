@@ -40,8 +40,11 @@ import {
   unlockSkillNode,
 } from './game/rules';
 import {
+  claimHuntingContract,
   claimSideQuestReward,
   craftRecipe,
+  createNewGamePlusSave,
+  DIFFICULTY_META,
   GEAR_TIER_ROMAN,
   type GearSlot,
   solveInvestigation,
@@ -50,6 +53,7 @@ import {
 import { computeCampaignChapter, DIALOGUES } from './game/story';
 import type {
   CharacterId,
+  GameDifficulty,
   GameScreenState,
   MapId,
   PuzzleId,
@@ -513,6 +517,12 @@ export default function App() {
           hopper_lab: 70,
           creel_whisper: 45,
           vecna_confrontation: 50,
+          murray_bunker: 85,
+          henry_memory_echo: 90,
+          robin_lake: 80,
+          owens_mirror: 95,
+          dimension_x_monolith: 110,
+          mind_lair_confrontation: 120,
         };
         const rewardXp = isFirstCompletion ? dialogueXpTable[dialogueId] || 40 : 0;
 
@@ -583,6 +593,38 @@ export default function App() {
         }
         nextChapter = Math.max(nextChapter, 5);
         msg = 'Terminal NINA desbloqueado (+190 XP)! O elevador para os Túneis Subterrâneos abriu!';
+      } else if (puzzleId === 'byers_lights') {
+        nextFlags.byers_lights_solved = true;
+        if (!alreadySolved) {
+          nextInv = addItemToInventory(nextInv, 'walkman_tape', 1);
+          nextInv = addItemToInventory(nextInv, 'upside_spore', 1);
+          rewardXp = 150;
+        }
+        msg = 'Sinal das Luzes de Natal decifrado (+150 XP)! A parede vibrou com um eco do Mundo Invertido.';
+      } else if (puzzleId === 'arcade_cipher') {
+        nextFlags.arcade_cipher_solved = true;
+        if (!alreadySolved) {
+          nextInv = addItemToInventory(nextInv, 'alkaline_battery', 2);
+          nextInv = addItemToInventory(nextInv, 'magnetic_tape', 1);
+          rewardXp = 140;
+        }
+        msg = 'Modo diagnóstico do Dig Dug ativado (+140 XP)! Frequências ocultas gravadas em fita.';
+      } else if (puzzleId === 'bunker_reactor') {
+        nextFlags.bunker_reactor_solved = true;
+        if (!alreadySolved) {
+          nextInv = addItemToInventory(nextInv, 'dimension_shard', 1);
+          nextInv = addItemToInventory(nextInv, 'psychic_ampoule', 1);
+          rewardXp = 190;
+        }
+        msg = 'Reator Soviético estabilizado (+190 XP)! Fragmento Dimensional coletado.';
+      } else if (puzzleId === 'creel_attic_chimes') {
+        nextFlags.creel_attic_chimes_solved = true;
+        if (!alreadySolved) {
+          nextInv = addItemToInventory(nextInv, 'dimension_shard', 1);
+          nextInv = addItemToInventory(nextInv, 'walkman_tape', 1);
+          rewardXp = 210;
+        }
+        msg = 'Sinos do Sótão revertidos (+210 XP)! O eco de Henry recuou diante da música.';
       }
 
       const syncedChapter = computeCampaignChapter(
@@ -894,6 +936,65 @@ export default function App() {
     [showNotice]
   );
 
+  const handleClaimContract = useCallback(
+    (contractId: string) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const snap = engine.getSaveSnapshot();
+      const res = claimHuntingContract(snap, contractId);
+      if (!res.success || !res.definition) return;
+      synthAudio.playSfx('level_up');
+      setSaveData(res.nextSave);
+      engine.applySave(res.nextSave, false);
+      if (res.rewardXp > 0) {
+        engine.awardExternalXp(res.rewardXp);
+      } else {
+        engine.persistAutoSave();
+      }
+      showNotice(
+        `Contrato de Caça pago: ${res.definition.title} (+${res.rewardXp} XP)!`,
+        'success'
+      );
+    },
+    [showNotice]
+  );
+
+  const handleStartSurvival = useCallback(() => {
+    setOverlay(null);
+    engineRef.current?.setPaused(false);
+    engineRef.current?.startSurvivalMode();
+  }, []);
+
+  const handleStopSurvival = useCallback(() => {
+    engineRef.current?.stopSurvivalMode();
+  }, []);
+
+  const handleChangeDifficulty = useCallback(
+    (difficulty: GameDifficulty) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const snap = engine.getSaveSnapshot();
+      if ((snap.difficulty || 'normal') === difficulty) return;
+      const nextSave: SaveGameData = { ...snap, difficulty };
+      synthAudio.playSfx('menu_select');
+      setSaveData(nextSave);
+      engine.applySave(nextSave, false);
+      engine.persistAutoSave();
+      showNotice(`Dificuldade alterada para ${DIFFICULTY_META[difficulty].label}.`, 'info');
+    },
+    [showNotice]
+  );
+
+  const handleStartNewGamePlus = useCallback(() => {
+    const snap = engineRef.current?.getSaveSnapshot() || saveData;
+    const ngSave = createNewGamePlusSave(snap);
+    enterPlaying(ngSave, true);
+    showNotice(
+      `Nova Campanha+ (NG+${ngSave.ngPlusCycle} · Pesadelo) iniciada! Níveis, forjas e relíquias preservados.`,
+      'success'
+    );
+  }, [enterPlaying, saveData, showNotice]);
+
   const handleFastTravel = useCallback((mapId: MapId) => {
     setOverlay(null);
     engineRef.current?.setPaused(false);
@@ -1136,6 +1237,7 @@ export default function App() {
           onSpecial={() => engineRef.current?.triggerSpecial()}
           onInteract={() => engineRef.current?.triggerInteract()}
           onQuickHeal={handleQuickHeal}
+          onStopSurvival={handleStopSurvival}
         />
       )}
 
@@ -1213,6 +1315,10 @@ export default function App() {
           objectiveTargetMap={hud?.objectiveTargetMap}
           onFastTravel={handleFastTravel}
           onClaimSideQuest={handleClaimSideQuest}
+          onClaimContract={handleClaimContract}
+          onStartSurvival={handleStartSurvival}
+          onChangeDifficulty={handleChangeDifficulty}
+          onStartNewGamePlus={handleStartNewGamePlus}
           onClose={handleCloseOverlay}
         />
       )}
@@ -1236,6 +1342,7 @@ export default function App() {
             }
           }}
           onToggleGraphicsQuality={handleToggleGraphicsQuality}
+          onChangeDifficulty={handleChangeDifficulty}
           onCheckUpdates={handleCheckUpdates}
           onOpenCredits={() => {
             synthAudio.playSfx('menu_select');
@@ -1304,6 +1411,7 @@ export default function App() {
         <GameOverModal
           summary={runSummary}
           onRetry={handleRetryAfterGameOver}
+          onStartNewGamePlus={handleStartNewGamePlus}
           onReturnTitle={handleReturnTitle}
         />
       )}

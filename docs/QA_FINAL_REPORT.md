@@ -2,19 +2,19 @@
 
 ## Metadados da Execução
 
-- **Data:** 2026-12-09
-- **Versão testada:** `v1.0.0` (`package.json`)
-- **Commit:** Workspace local sem repositório `.git` montado neste ambiente (deve ser associado ao hash de commit e tag `v1.0.0` no momento do push/release no GitHub)
-- **Ambiente automatizado:** `Linux 4.19.0-gvisor x86_64`, `Node v22.23.5`, `Vite 8.4.1`, `TypeScript (tsc --noEmit)`, `Chromium headless (playwright-cli)` em `1440x900` (desktop) e `390x844` (mobile)
+- **Data:** 2026-12-12
+- **Versão testada:** `v2.0.0` (`package.json`)
+- **Commit:** Workspace local sem repositório `.git` montado neste ambiente (deve ser associado ao hash de commit e tag `v2.0.0` no momento do push/release no GitHub)
+- **Ambiente automatizado:** `Linux 4.19.0-gvisor x86_64`, `Node v22.23.5`, `Vite 8.3+`, `TypeScript (tsc --noEmit)`, `Chromium headless (playwright-cli)` em `1440x900` (desktop) e `390x844` (mobile)
 - **Política de registro:** Nenhum teste não executado foi marcado como aprovado. Testes que exigem aparelho físico Android ou sessão humana contínua de 60–90 minutos permanecem explicitamente marcados como **`BLOQUEADO`** / **`NÃO EXECUTADO`**.
 
 ---
 
 ## Resumo Executivo & Severidades
 
-- **Suíte Unitária + Integração:** **67/67 testes aprovados** (8 arquivos em `src/game/*.test.ts`), `0` falhas.
+- **Suíte Unitária + Integração:** **82/82 testes aprovados** (10 arquivos em `src/game/*.test.ts`, cobrindo 20 mapas BFS, 7 puzzles, 12 inimigos, 30 missões secundárias, 10 investigações, 8 contratos, 12 receitas, 3 dificuldades, NG+ e migração v1→v2), `0` falhas.
 - **TypeScript (`tsc --noEmit`) e Build Produção (`vite build`):** **0 erros, 0 avisos**.
-- **E2E Web & Exploratório (Chromium Desktop + Mobile em subcaminho `/Stranger-Things-4/`):** **6/6 jornadas validadas**, `0` erros de console na aplicação, `0` imagens quebradas, `0` overflow horizontal.
+- **E2E Web & Exploratório (Chromium Desktop + Mobile):** jornadas v2.0 validadas (Tela Inicial HD, Hawkins gameplay, Mapa de 20 regiões, Contratos & Arena, Modo Sobrevivência na Dimensão X e Pausa/Dificuldade), `0` erros de console na aplicação, `0` imagens quebradas, `0` overflow horizontal.
 - **Defeitos P0/P1 técnicos abertos nos escopos executados:** **0**.
 - **Itens pendentes fora do container (bloqueadores para assinatura final de release Android):**
   1. Validação em aparelho Android físico (`AND-01` a `AND-06`) — **`BLOQUEADO`** (sem aparelho físico conectado neste ambiente).

@@ -18,6 +18,7 @@ import {
 import {
   computeEnemyMaterialDrop,
   CRAFTING_RECIPES,
+  HUNTING_CONTRACTS,
   SIDE_QUESTS,
 } from './rpgSystems';
 import {
@@ -58,7 +59,7 @@ function computeReachableTiles(map: GameMapDefinition, startTx: number, startTy:
   return visited;
 }
 
-test('all 8 maps have reachable checkpoints, interactables, portals, and enemy spawns via BFS', () => {
+test('all 20 maps have reachable checkpoints, interactables, portals, and enemy spawns via BFS', () => {
   for (const map of Object.values(GAME_MAPS)) {
     const ts = map.tileSize;
     const spawnTx = Math.floor(map.defaultSpawn.x / ts);
@@ -125,9 +126,9 @@ test('all 8 maps have reachable checkpoints, interactables, portals, and enemy s
   }
 });
 
-test('portal transitions land safely outside return triggers and all 8 maps form a strongly connected graph', () => {
+test('portal transitions land safely outside return triggers and all 20 maps form a strongly connected graph', () => {
   const allMapIds = Object.keys(GAME_MAPS) as MapId[];
-  assert.equal(allMapIds.length, 8);
+  assert.equal(allMapIds.length, 20);
 
   // Verify landing coordinates are walkable and do not immediately re-trigger destination portals
   for (const map of Object.values(GAME_MAPS)) {
@@ -185,8 +186,8 @@ test('portal transitions land safely outside return triggers and all 8 maps form
     assert.ok(seen.has('hawkins'), `Player must be able to return to hawkins from ${startId}`);
   }
 
-  // World map graph matches all 8 maps
-  assert.equal(WORLD_MAP_NODES.length, 8);
+  // World map graph matches all 20 maps
+  assert.equal(WORLD_MAP_NODES.length, 20);
   for (const node of WORLD_MAP_NODES) {
     assert.ok(GAME_MAPS[node.id], `World map node ${node.id} must exist in GAME_MAPS`);
     for (const conn of node.connections) {
@@ -200,7 +201,13 @@ test('all story references (dialogues, lore documents, items, puzzles, portal fl
     'school_lock_solved',
     'creel_clock_solved',
     'lab_terminal_solved',
+    'byers_lights_solved',
+    'arcade_cipher_solved',
+    'bunker_reactor_solved',
+    'creel_attic_chimes_solved',
     'alpha_demogorgon_defeated',
+    'crimson_demogorgon_defeated',
+    'henry_echo_defeated',
     'vecna_defeated',
   ]);
   for (const dlg of Object.values(DIALOGUES)) {
@@ -233,6 +240,10 @@ test('all story references (dialogues, lore documents, items, puzzles, portal fl
           school_lock: ['RED', 'BLUE', 'RED'],
           creel_clock: ['3', '6', '9', '12'],
           lab_terminal: ['0', '0', '1', '1'],
+          byers_lights: ['R', 'U', 'N'],
+          arcade_cipher: ['UP', 'RIGHT', 'DOWN', 'LEFT'],
+          bunker_reactor: ['A', 'C', 'B', 'D'],
+          creel_attic_chimes: ['12', '9', '6', '3'],
         };
         assert.equal(
           validatePuzzleAnswer(item.puzzleId, validSolutions[item.puzzleId]),
@@ -527,7 +538,7 @@ test('Cemetery Upside Down rift is gated by alpha_demogorgon_defeated and enemie
   }
 });
 
-test('all 8 maps satisfy player/boss circle collision clearance and incoming portal BFS connectivity', () => {
+test('all 20 maps satisfy player/boss circle collision clearance and incoming portal BFS connectivity', () => {
   const enemyRadiusByKind: Record<string, number> = {
     demodog: 16,
     demobat: 15,
@@ -536,6 +547,11 @@ test('all 8 maps satisfy player/boss circle collision clearance and incoming por
     demogorgon: 22,
     alpha_demogorgon: 28,
     vecna: 30,
+    mist_hound: 16,
+    bunker_sentry: 16,
+    spore_spider: 17,
+    crimson_demogorgon: 26,
+    henry_echo: 24,
   };
 
   for (const map of Object.values(GAME_MAPS)) {
@@ -583,16 +599,22 @@ test('every lore document, dialogue, catalog item, and both side quests are obta
   const obtainableDocs = new Set<string>();
   const attachedDialogues = new Set<string>();
   const obtainableItems = new Set<string>(createInitialInventory().map((i) => i.id));
-  // Puzzle rewards granted in App.tsx
+  // Puzzle & dynamic rift rewards granted in App.tsx / engine.ts
   obtainableItems.add('walkman_tape');
   obtainableItems.add('lab_keycard');
+  obtainableItems.add('dimension_shard');
 
-  // Etapa 2 acquisition channels: Workshop crafting recipes, side quest rewards, and enemy drops
+  // Etapa 2-5 acquisition channels: Workshop crafting recipes, side quests, hunting contracts, and enemy drops
   for (const recipe of CRAFTING_RECIPES) {
     obtainableItems.add(recipe.outputItemId);
   }
   for (const sq of SIDE_QUESTS) {
     for (const r of sq.reward.items) {
+      obtainableItems.add(r.itemId);
+    }
+  }
+  for (const ct of HUNTING_CONTRACTS) {
+    for (const r of ct.reward.items) {
       obtainableItems.add(r.itemId);
     }
   }
@@ -604,12 +626,20 @@ test('every lore document, dialogue, catalog item, and both side quests are obta
     'demogorgon',
     'alpha_demogorgon',
     'vecna',
+    'mist_hound',
+    'bunker_sentry',
+    'spore_spider',
+    'crimson_demogorgon',
+    'henry_echo',
   ];
   for (const kind of allEnemyKinds) {
     for (const roll of [0.1, 0.55, 0.9]) {
       for (const drop of computeEnemyMaterialDrop(
         kind,
-        kind === 'alpha_demogorgon' || kind === 'vecna',
+        kind === 'alpha_demogorgon' ||
+          kind === 'vecna' ||
+          kind === 'crimson_demogorgon' ||
+          kind === 'henry_echo',
         roll
       )) {
         obtainableItems.add(drop.itemId);

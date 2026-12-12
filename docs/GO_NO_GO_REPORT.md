@@ -1,7 +1,7 @@
-# Relatório Final GO / NO-GO — `STRANGER THINGS — THE UPSIDE DOWN` (`v1.0.0`)
+# Relatório Final GO / NO-GO — `STRANGER THINGS — THE UPSIDE DOWN` (`v2.0.0`)
 
-- **Data da consolidação:** 2026-12-09
-- **Versão do código:** `v1.0.0` (`package.json`)
+- **Data da consolidação:** 2026-12-12
+- **Versão do código:** `v2.0.0` (`package.json`)
 - **Escopo autorizado pelo mantenedor:** Distribuição gratuita e não comercial (**Web / GitHub Pages** + **Android APK Direto**). Publicação em lojas comerciais descartada formalmente na Fase 10.
 
 ---
@@ -10,7 +10,7 @@
 
 | Canal de Distribuição | Veredicto | Justificativa Objetiva |
 | :--- | :--- | :--- |
-| **Web (GitHub Pages — Não Comercial / Fan Project)** | **GO CONDICIONAL** | Tecnicamente **VALIDADO** (`68/68` testes passando, `tsc --noEmit` limpo, `vite build` limpo, E2E desktop/mobile em subcaminho `./` sem erros de console ou assets quebrados, página pública `sobre.html`, `404.html`, `PRIVACY.md` e aviso explícito de projeto não oficial). **Condição operacional:** enviar os commits revisados ao repositório GitHub e garantir **Settings → Pages → GitHub Actions** ativo. |
+| **Web (GitHub Pages — Não Comercial / Fan Project)** | **GO CONDICIONAL** | Tecnicamente **VALIDADO** (`82/82` testes passando, `tsc --noEmit` limpo, `vite build` limpo, expansão v2.0 completa com 20 mapas, visual HD, RPG profundo, Arena Sobrevivência e NG+ validados em desktop/mobile sem erros de console ou assets quebrados, página pública `sobre.html`, `404.html`, `PRIVACY.md` e aviso explícito de projeto não oficial). **Condição operacional:** enviar os commits revisados ao repositório GitHub e garantir **Settings → Pages → GitHub Actions** ativo. |
 | **Android APK Direto (GitHub Releases — Não Comercial)** | **NO-GO (PENDÊNCIAS EXTERNAS)** | Código, pipeline assinado por Secrets, R8, verificação `apksigner`/`jarsigner`/`aapt2` e atualizador nativo com SHA-256/`StatFs`/cancelamento/anti-downgrade estão **IMPLEMENTADOS e VALIDADOS em testes automatizados**, mas restam **3 pendências externas fora deste ambiente**: (1) cadastrar os 4 Secrets de assinatura no GitHub, (2) validar em aparelho Android físico (`AND-01` a `AND-04`) e (3) concluir sessão longa contínua de 60–90 min (`LONG-01`). |
 | **Google Play / App Store (Comercial)** | **NO-GO DEFINITIVO** | Descartado formalmente pelo mantenedor na Fase 10 (`docs/FASE10_LOJAS_DECISAO.md`) por tratar-se de projeto gratuito de fã sem autorização comercial de propriedade intelectual. |
 

@@ -7,6 +7,8 @@ import {
   canCraftRecipe,
   canUpgradeCharacterGear,
   CRAFTING_RECIPES,
+  DIFFICULTY_META,
+  evaluateHuntingContracts,
   evaluateInvestigations,
   evaluateSideQuests,
   GEAR_TIER_ROMAN,
@@ -18,7 +20,13 @@ import {
   MAX_GEAR_TIER,
 } from '../game/rpgSystems';
 import { buildQuests, ITEM_CATALOG, LORE_DOCUMENTS } from '../game/story';
-import type { CharacterId, MapId, RunSummarySnapshot, SaveGameData } from '../game/types';
+import type {
+  CharacterId,
+  GameDifficulty,
+  MapId,
+  RunSummarySnapshot,
+  SaveGameData,
+} from '../game/types';
 import {
   type DialogueSpeed,
   getDialogueSpeedLabel,
@@ -517,17 +525,24 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                   Bancada do Dustin · Estoque de Materiais
                 </div>
                 <div className="flex flex-wrap gap-3 text-[11px] font-mono-num text-[#d7cad2]">
-                  {(['scrap_metal', 'alkaline_battery', 'magnetic_tape', 'upside_spore', 'rift_crystal'] as const).map(
-                    (matId) => {
-                      const def = ITEM_CATALOG[matId];
-                      const qty = getInventoryItemQty(save.inventory, matId);
-                      return (
-                        <span key={matId} className={qty > 0 ? 'text-[#f5efe8]' : 'text-[#6c606a]'}>
-                          {def.name.split(' ')[0]}: <strong className="text-[#93c5fd]">{qty}</strong>
-                        </span>
-                      );
-                    }
-                  )}
+                  {(
+                    [
+                      'scrap_metal',
+                      'alkaline_battery',
+                      'magnetic_tape',
+                      'upside_spore',
+                      'rift_crystal',
+                      'dimension_shard',
+                    ] as const
+                  ).map((matId) => {
+                    const def = ITEM_CATALOG[matId];
+                    const qty = getInventoryItemQty(save.inventory, matId);
+                    return (
+                      <span key={matId} className={qty > 0 ? 'text-[#f5efe8]' : 'text-[#6c606a]'}>
+                        {def.name.split(' ')[0]}: <strong className="text-[#93c5fd]">{qty}</strong>
+                      </span>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -824,17 +839,35 @@ interface WorldMapModalProps {
   objectiveTargetMap?: MapId;
   onFastTravel: (mapId: MapId) => void;
   onClaimSideQuest: (questId: string) => void;
+  onClaimContract: (contractId: string) => void;
+  onStartSurvival: () => void;
+  onChangeDifficulty: (difficulty: GameDifficulty) => void;
+  onStartNewGamePlus: () => void;
   onClose: () => void;
 }
+
+const UPSIDE_EDGE_MAPS = new Set<MapId>([
+  'upside_down',
+  'lovers_lake_rift',
+  'upside_down_town',
+  'dimension_x',
+  'mind_lair',
+]);
 
 export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   save,
   objectiveTargetMap,
   onFastTravel,
   onClaimSideQuest,
+  onClaimContract,
+  onStartSurvival,
+  onChangeDifficulty,
+  onStartNewGamePlus,
   onClose,
 }) => {
-  const [questTab, setQuestTab] = useState<'main' | 'side'>('main');
+  const [questTab, setQuestTab] = useState<'main' | 'side' | 'endgame'>('main');
+  const [confirmingNgPlus, setConfirmingNgPlus] = useState(false);
+
   const quests = buildQuests(
     save.flags,
     save.solvedPuzzles,
@@ -843,6 +876,10 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   ).filter((q) => q.type === 'main');
   const sideQuests = evaluateSideQuests(save);
   const readySideCount = sideQuests.filter((q) => q.readyToClaim).length;
+  const contracts = evaluateHuntingContracts(save);
+  const readyContractCount = contracts.filter((c) => c.readyToClaim).length;
+  const currentDifficulty: GameDifficulty = save.difficulty || 'normal';
+  const ngCycle = save.ngPlusCycle || 0;
 
   return (
     <div
@@ -850,129 +887,150 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       style={{ backgroundColor: 'rgba(5, 4, 9, 0.84)' }}
       role="dialog"
       aria-modal="true"
-      aria-label="Mapa de Hawkins e Missões"
+      aria-label="Mapa de Hawkins, Missões e Endgame"
     >
       <div
-        className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-lg border border-[#612333] shadow-2xl shadow-black overflow-hidden"
+        className="w-full max-w-5xl max-h-[90vh] flex flex-col rounded-lg border border-[#612333] shadow-2xl shadow-black overflow-hidden"
         style={{ backgroundColor: '#0e0b13' }}
       >
-        <div className="flex items-center justify-between border-b border-[#2c1f2b] px-5 py-3.5">
-          <div>
-            <h2 className="font-display text-lg font-bold text-[#f7efe6]">
-              Mapa de Hawkins & Diário de Campanha
+        <div className="flex items-center justify-between gap-2 border-b border-[#2c1f2b] px-4 sm:px-5 py-3">
+          <div className="min-w-0">
+            <h2 className="font-display text-base sm:text-lg font-bold text-[#f7efe6] truncate">
+              Mapa de Hawkins ({save.discoveredMaps.length}/{WORLD_MAP_NODES.length}) &amp; Diário
             </h2>
-            <p className="text-xs text-[#b7a9b2]">
-              Clique em qualquer região já descoberta para viagem rápida via Checkpoint.
+            <p className="text-[11px] sm:text-xs text-[#b7a9b2]">
+              Clique em qualquer região descoberta para viagem rápida. Fendas fechadas:{' '}
+              <span className="font-mono-num text-[#fde68a]">{(save.clearedRifts || []).length}/5</span>
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] px-4 rounded-md bg-[#241b29] hover:bg-[#33263b] text-xs font-semibold text-white"
+            className="min-h-[40px] sm:min-h-[44px] px-4 shrink-0 rounded-md bg-[#241b29] hover:bg-[#33263b] text-xs font-semibold text-white"
           >
             Fechar
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto game-scroll p-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Interconnected 8-Map Graph */}
-          <div className="lg:col-span-7 rounded-md border border-[#2d2336] bg-[#0a0912] p-3 relative min-h-[280px]">
-            <svg viewBox="0 0 100 100" className="w-full h-[270px] sm:h-[320px]">
-              {/* Connection lines */}
-              {WORLD_MAP_NODES.map((node) =>
-                node.connections.map((targetId) => {
-                  const target = WORLD_MAP_NODES.find((n) => n.id === targetId);
-                  if (!target || node.id > targetId) return null;
-                  const isUpside = node.id === 'upside_down' || targetId === 'upside_down';
-                  return (
-                    <line
-                      key={`${node.id}-${targetId}`}
-                      x1={node.xPct}
-                      y1={node.yPct}
-                      x2={target.xPct}
-                      y2={target.yPct}
-                      stroke={isUpside ? '#9f1239' : '#3b324a'}
-                      strokeWidth="0.9"
-                      strokeDasharray={isUpside ? '2,1.5' : undefined}
-                    />
-                  );
-                })
-              )}
-            </svg>
+        <div className="flex-1 overflow-y-auto game-scroll p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
+          {/* Interconnected 20-Map Graph (5 rows x 4 columns) */}
+          <div className="lg:col-span-7 rounded-md border border-[#2d2336] bg-[#0a0912] p-2.5 sm:p-3">
+            <div className="relative w-full h-[330px] sm:h-[395px]">
+              <svg
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                className="w-full h-full block"
+              >
+                {/* Connection lines */}
+                {WORLD_MAP_NODES.map((node) =>
+                  node.connections.map((targetId) => {
+                    const target = WORLD_MAP_NODES.find((n) => n.id === targetId);
+                    if (!target || node.id > targetId) return null;
+                    const isUpside =
+                      UPSIDE_EDGE_MAPS.has(node.id) || UPSIDE_EDGE_MAPS.has(targetId);
+                    return (
+                      <line
+                        key={`${node.id}-${targetId}`}
+                        x1={node.xPct}
+                        y1={node.yPct}
+                        x2={target.xPct}
+                        y2={target.yPct}
+                        stroke={isUpside ? '#9f1239' : '#3b324a'}
+                        strokeWidth="1.2"
+                        vectorEffect="non-scaling-stroke"
+                        strokeDasharray={isUpside ? '4,3' : undefined}
+                      />
+                    );
+                  })
+                )}
+              </svg>
 
-            {/* Interactive Map Node Buttons */}
-            {WORLD_MAP_NODES.map((node) => {
-              const mapDef = GAME_MAPS[node.id];
-              const discovered = save.discoveredMaps.includes(node.id);
-              const isHere = save.currentMap === node.id;
-              const isObjective = objectiveTargetMap === node.id;
-              const shortName = mapDef.name.split('—')[0].trim();
-              const pinLabels: Record<MapId, string> = {
-                hawkins: 'Hawkins',
-                school: 'Escola High',
-                forest: 'Mirkwood',
-                cemetery: 'Cemitério',
-                creel_house: 'Casa Creel',
-                lab: 'Laboratório',
-                underground: 'Túneis',
-                upside_down: 'Mundo Invertido',
-              };
-              const visibleLabel = discovered || isObjective ? pinLabels[node.id] : '???';
-              return (
-                <button
-                  key={node.id}
-                  type="button"
-                  disabled={!discovered || isHere}
-                  onClick={() => onFastTravel(node.id)}
-                  title={discovered || isObjective ? shortName : 'Região ainda não descoberta'}
-                  aria-label={
-                    isHere
-                      ? `${shortName} (Posição atual${isObjective ? ', Objetivo ativo' : ''})`
-                      : isObjective
-                      ? `${shortName} (Destino do objetivo atual${discovered ? ', clique para viagem rápida' : ', explore a pé para desbloquear'})`
-                      : discovered
-                      ? `Viagem rápida para ${shortName}`
-                      : 'Região ainda não descoberta'
-                  }
-                  style={{
-                    left: `${node.xPct}%`,
-                    top: `${node.yPct}%`,
-                    transform: 'translate(-50%, -50%)',
-                  }}
-                  className={`absolute px-2.5 py-1.5 rounded text-[11px] font-semibold border whitespace-nowrap transition-transform ${
-                    isHere
-                      ? isObjective
-                        ? 'bg-[#dc2626] border-[#fbbf24] text-white z-10'
-                        : 'bg-[#dc2626] border-[#fecdd3] text-white z-10'
-                      : isObjective
-                      ? discovered
-                        ? 'bg-[#2a1d0c] border-[#fbbf24] text-[#fef3c7] hover:bg-[#3c2a12] z-10'
-                        : 'bg-[#21170b] border-[#f59e0b] text-[#fde68a] cursor-not-allowed z-10'
-                      : discovered
-                      ? 'bg-[#1a1524] border-[#614a6e] text-[#f2ece4] hover:border-[#ef4444]'
-                      : 'bg-[#100e17] border-[#251f2e] text-[#6b6070] cursor-not-allowed'
-                  }`}
-                >
-                  {isObjective && (
-                    <span className="inline-block mr-1 text-[#fbbf24]" aria-hidden="true">
-                      ★
-                    </span>
-                  )}
-                  {visibleLabel}
-                </button>
-              );
-            })}
+              {/* Interactive Map Node Buttons */}
+              {WORLD_MAP_NODES.map((node) => {
+                const mapDef = GAME_MAPS[node.id];
+                const discovered = save.discoveredMaps.includes(node.id);
+                const isHere = save.currentMap === node.id;
+                const isObjective = objectiveTargetMap === node.id;
+                const shortName = mapDef.name.split('—')[0].trim();
+                const pinLabels: Record<MapId, string> = {
+                  hawkins: 'Hawkins',
+                  school: 'Escola',
+                  forest: 'Mirkwood',
+                  cemetery: 'Cemitério',
+                  creel_house: 'Creel',
+                  lab: 'Lab.',
+                  underground: 'Túneis',
+                  upside_down: 'Invertido',
+                  arcade_interior: 'Arcade',
+                  starcourt_mall: 'Starcourt',
+                  police_station: 'Delegacia',
+                  byers_house: 'Byers',
+                  hawkins_library: 'Biblioteca',
+                  mirkwood_depths: 'Pedreira',
+                  russian_bunker: 'Bunker',
+                  creel_attic: 'Sótão',
+                  lovers_lake_rift: 'Watergate',
+                  upside_down_town: 'Espelho',
+                  dimension_x: 'Dim. X',
+                  mind_lair: 'Santuário',
+                };
+                const visibleLabel = discovered || isObjective ? pinLabels[node.id] : '???';
+                return (
+                  <button
+                    key={node.id}
+                    type="button"
+                    disabled={!discovered || isHere}
+                    onClick={() => onFastTravel(node.id)}
+                    title={discovered || isObjective ? shortName : 'Região ainda não descoberta'}
+                    aria-label={
+                      isHere
+                        ? `${shortName} (Posição atual${isObjective ? ', Objetivo ativo' : ''})`
+                        : isObjective
+                        ? `${shortName} (Destino do objetivo atual${discovered ? ', clique para viagem rápida' : ', explore a pé para desbloquear'})`
+                        : discovered
+                        ? `Viagem rápida para ${shortName}`
+                        : 'Região ainda não descoberta'
+                    }
+                    style={{
+                      left: `${node.xPct}%`,
+                      top: `${node.yPct}%`,
+                      transform: 'translate(-50%, -50%)',
+                    }}
+                    className={`absolute px-1.5 py-0.5 sm:px-2 sm:py-1 rounded text-[9px] sm:text-[10px] font-semibold border whitespace-nowrap transition-transform ${
+                      isHere
+                        ? isObjective
+                          ? 'bg-[#dc2626] border-[#fbbf24] text-white z-10'
+                          : 'bg-[#dc2626] border-[#fecdd3] text-white z-10'
+                        : isObjective
+                        ? discovered
+                          ? 'bg-[#2a1d0c] border-[#fbbf24] text-[#fef3c7] hover:bg-[#3c2a12] z-10'
+                          : 'bg-[#21170b] border-[#f59e0b] text-[#fde68a] cursor-not-allowed z-10'
+                        : discovered
+                        ? 'bg-[#1a1524] border-[#614a6e] text-[#f2ece4] hover:border-[#ef4444]'
+                        : 'bg-[#100e17] border-[#251f2e] text-[#6b6070] cursor-not-allowed'
+                    }`}
+                  >
+                    {isObjective && (
+                      <span className="inline-block mr-0.5 text-[#fbbf24]" aria-hidden="true">
+                        ★
+                      </span>
+                    )}
+                    {visibleLabel}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          {/* Quests List: Campanha Principal & Missões Secundárias */}
+          {/* Quests & Endgame Panel */}
           <div className="lg:col-span-5 flex flex-col gap-2.5">
-            <div className="grid grid-cols-2 gap-1.5" role="tablist">
+            <div className="grid grid-cols-3 gap-1.5" role="tablist">
               <button
                 type="button"
                 role="tab"
                 aria-selected={questTab === 'main'}
                 onClick={() => setQuestTab('main')}
-                className={`min-h-[38px] rounded text-xs font-semibold transition-colors ${
+                className={`min-h-[38px] rounded px-1.5 text-[11px] font-semibold transition-colors ${
                   questTab === 'main'
                     ? 'bg-[#dc2626] text-white'
                     : 'bg-[#181221] text-[#c7b9c2] hover:bg-[#221a2e]'
@@ -985,121 +1043,305 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 role="tab"
                 aria-selected={questTab === 'side'}
                 onClick={() => setQuestTab('side')}
-                className={`min-h-[38px] rounded text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 ${
+                className={`min-h-[38px] rounded px-1.5 text-[11px] font-semibold transition-colors flex items-center justify-center gap-1 ${
                   questTab === 'side'
                     ? 'bg-[#dc2626] text-white'
                     : 'bg-[#181221] text-[#c7b9c2] hover:bg-[#221a2e]'
                 }`}
               >
-                <span>Secundárias ({sideQuests.length})</span>
+                <span>Extras ({sideQuests.length})</span>
                 {readySideCount > 0 && (
+                  <span className="inline-block h-2 w-2 rounded-full bg-[#fbbf24]" aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={questTab === 'endgame'}
+                onClick={() => setQuestTab('endgame')}
+                className={`min-h-[38px] rounded px-1.5 text-[11px] font-semibold transition-colors flex items-center justify-center gap-1 ${
+                  questTab === 'endgame'
+                    ? 'bg-[#dc2626] text-white'
+                    : 'bg-[#181221] text-[#c7b9c2] hover:bg-[#221a2e]'
+                }`}
+              >
+                <span>Caça &amp; Arena</span>
+                {readyContractCount > 0 && (
                   <span className="inline-block h-2 w-2 rounded-full bg-[#fbbf24]" aria-hidden="true" />
                 )}
               </button>
             </div>
 
-            <div className="space-y-2.5 max-h-[340px] overflow-y-auto game-scroll pr-1">
-              {questTab === 'main'
-                ? quests.map((q) => {
-                    const done = q.objectives.every((o) => o.completed);
-                    return (
-                      <div
-                        key={q.id}
-                        className={`rounded-md border p-3 ${
-                          done
-                            ? 'border-[#1d4032] bg-[#0e1a16]'
-                            : 'border-[#332433] bg-[#15101b]'
-                        }`}
-                      >
-                        <div className="flex items-baseline justify-between gap-2 mb-1">
-                          <span className="text-xs font-bold text-[#f7efe6]">{q.title}</span>
-                          <span className="text-[11px] text-[#a798a3] shrink-0">
-                            {done ? 'Concluída' : 'Principal'}
-                          </span>
+            <div className="space-y-2.5 max-h-[365px] overflow-y-auto game-scroll pr-1">
+              {questTab === 'main' &&
+                quests.map((q) => {
+                  const done = q.objectives.every((o) => o.completed);
+                  return (
+                    <div
+                      key={q.id}
+                      className={`rounded-md border p-3 ${
+                        done
+                          ? 'border-[#1d4032] bg-[#0e1a16]'
+                          : 'border-[#332433] bg-[#15101b]'
+                      }`}
+                    >
+                      <div className="flex items-baseline justify-between gap-2 mb-1">
+                        <span className="text-xs font-bold text-[#f7efe6]">{q.title}</span>
+                        <span className="text-[11px] text-[#a798a3] shrink-0">
+                          {done ? 'Concluída' : 'Principal'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#b8abb4] mb-2">{q.summary}</p>
+                      <ul className="space-y-1">
+                        {q.objectives.map((o) => (
+                          <li
+                            key={o.id}
+                            className={`text-[11px] ${
+                              o.completed ? 'text-[#6ee7b7] line-through' : 'text-[#fde68a]'
+                            }`}
+                          >
+                            {o.completed ? '✓ ' : '• '}
+                            {o.text}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  );
+                })}
+
+              {questTab === 'side' &&
+                sideQuests.map((sq) => {
+                  const pct = Math.min(100, Math.round((sq.current / Math.max(1, sq.target)) * 100));
+                  return (
+                    <div
+                      key={sq.definition.id}
+                      className={`rounded-md border p-3 ${
+                        sq.claimed
+                          ? 'border-[#1d4032] bg-[#0e1a16]'
+                          : sq.readyToClaim
+                          ? 'border-[#d97706] bg-[#1e150c]'
+                          : 'border-[#332433] bg-[#15101b]'
+                      }`}
+                    >
+                      <div className="flex items-baseline justify-between gap-2 mb-0.5">
+                        <span className="text-xs font-bold text-[#f7efe6]">
+                          {sq.definition.title}
+                        </span>
+                        <span
+                          className={`text-[10px] font-semibold uppercase tracking-wider shrink-0 ${
+                            sq.claimed
+                              ? 'text-[#6ee7b7]'
+                              : sq.readyToClaim
+                              ? 'text-[#fbbf24]'
+                              : 'text-[#a798a3]'
+                          }`}
+                        >
+                          {sq.claimed
+                            ? 'Resgatada'
+                            : sq.readyToClaim
+                            ? 'Pronta!'
+                            : sq.definition.regionLabel}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#b8abb4] mb-2">{sq.definition.summary}</p>
+                      <div className="flex items-center justify-between text-[11px] mb-1">
+                        <span className="text-[#d6cad2]">{sq.stepLabel}</span>
+                        <span className="font-mono-num text-[#fde68a]">
+                          {sq.current}/{sq.target}
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full rounded bg-[#231b2c] overflow-hidden mb-2">
+                        <div
+                          className={`h-full ${
+                            sq.completed ? 'bg-[#10b981]' : 'bg-[#e11d48]'
+                          }`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      <div className="text-[10px] text-[#93c5fd] mb-2">
+                        Recompensa: +{sq.definition.reward.xp} XP ·{' '}
+                        {sq.definition.reward.items
+                          .map((r) => `${ITEM_CATALOG[r.itemId]?.name || r.itemId} x${r.qty}`)
+                          .join(', ')}
+                      </div>
+                      {sq.readyToClaim && (
+                        <button
+                          type="button"
+                          onClick={() => onClaimSideQuest(sq.definition.id)}
+                          className="min-h-[38px] w-full rounded bg-[#d97706] hover:bg-[#b45309] text-xs font-semibold text-white"
+                        >
+                          Resgatar Recompensa
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+
+              {questTab === 'endgame' && (
+                <div className="space-y-3">
+                  {/* Survival Arena: Ondas da Fenda */}
+                  <div className="rounded-md border border-[#7f1d1d] bg-[#1b0c14] p-3">
+                    <div className="flex items-baseline justify-between gap-2 mb-1">
+                      <span className="text-xs font-bold text-[#ffe4e6]">
+                        Arena Dimensão X — Ondas da Fenda
+                      </span>
+                      <span className="font-mono-num text-[10px] text-[#fde68a]">
+                        Recorde: Onda {save.survivalBestWave || 0}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#d5c3ca] mb-2.5 leading-snug">
+                      Enfrente hordas crescentes na Dimensão X para acumular XP, Fragmentos Dimensionais e bater seu recorde ({save.survivalBestScore || 0} pts).
+                    </p>
+                    <button
+                      type="button"
+                      onClick={onStartSurvival}
+                      className="min-h-[40px] w-full rounded bg-[#dc2626] hover:bg-[#b91c1c] text-xs font-semibold text-white"
+                    >
+                      Iniciar Ondas da Fenda
+                    </button>
+                  </div>
+
+                  {/* Difficulty & New Game+ Controls */}
+                  <div className="rounded-md border border-[#3a2842] bg-[#14101d] p-3 space-y-2.5">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-xs font-bold text-[#f7efe6]">Dificuldade da Campanha</span>
+                      {ngCycle > 0 && (
+                        <span className="font-mono-num text-[10px] font-bold text-[#fbbf24]">
+                          NG+{ngCycle} Ativo
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(['historia', 'normal', 'pesadelo'] as GameDifficulty[]).map((diff) => {
+                        const active = currentDifficulty === diff;
+                        return (
+                          <button
+                            key={diff}
+                            type="button"
+                            onClick={() => onChangeDifficulty(diff)}
+                            className={`min-h-[36px] rounded border text-[11px] font-semibold transition-colors ${
+                              active
+                                ? 'border-[#ef4444] bg-[#2c0d16] text-white'
+                                : 'border-[#2f2538] bg-[#191423] text-[#c7b9c2] hover:border-[#5c3d52]'
+                            }`}
+                          >
+                            {DIFFICULTY_META[diff].label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-[10px] text-[#b4a6b0] leading-snug">
+                      {DIFFICULTY_META[currentDifficulty].subtitle}
+                    </p>
+
+                    <div className="pt-2 border-t border-[#292033]">
+                      {confirmingNgPlus ? (
+                        <div className="space-y-2">
+                          <p className="text-[11px] text-[#fde68a] leading-snug">
+                            Iniciar NG+{ngCycle + 1} (Pesadelo)? Mantém níveis, habilidades, forjas e relíquias; reinicia capítulos, chefes e fendas com +35% desafio e +50% XP.
+                          </p>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setConfirmingNgPlus(false)}
+                              className="min-h-[36px] rounded border border-[#3a2c40] bg-[#181322] text-[11px] font-semibold text-[#e5dce2]"
+                            >
+                              Cancelar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmingNgPlus(false);
+                                onStartNewGamePlus();
+                              }}
+                              className="min-h-[36px] rounded bg-[#d97706] hover:bg-[#b45309] text-[11px] font-semibold text-white"
+                            >
+                              Confirmar NG+{ngCycle + 1}
+                            </button>
+                          </div>
                         </div>
-                        <p className="text-[11px] text-[#b8abb4] mb-2">{q.summary}</p>
-                        <ul className="space-y-1">
-                          {q.objectives.map((o) => (
-                            <li
-                              key={o.id}
-                              className={`text-[11px] ${
-                                o.completed ? 'text-[#6ee7b7] line-through' : 'text-[#fde68a]'
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmingNgPlus(true)}
+                          className="min-h-[38px] w-full rounded border border-[#92400e] bg-[#24160a] hover:bg-[#36210e] text-xs font-semibold text-[#fde68a]"
+                        >
+                          Iniciar Nova Campanha+ (NG+{ngCycle + 1} Pesadelo)
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Hunting Contracts (8) */}
+                  <div className="space-y-2">
+                    <div className="text-xs font-semibold text-[#f5efe8]">
+                      Contratos de Caça ({contracts.filter((c) => c.claimed).length}/{contracts.length})
+                    </div>
+                    {contracts.map((ct) => {
+                      const pct = Math.min(100, Math.round((ct.current / Math.max(1, ct.target)) * 100));
+                      return (
+                        <div
+                          key={ct.definition.id}
+                          className={`rounded-md border p-3 ${
+                            ct.claimed
+                              ? 'border-[#1d4032] bg-[#0e1a16]'
+                              : ct.readyToClaim
+                              ? 'border-[#d97706] bg-[#1e150c]'
+                              : 'border-[#332433] bg-[#15101b]'
+                          }`}
+                        >
+                          <div className="flex items-baseline justify-between gap-2 mb-0.5">
+                            <span className="text-xs font-bold text-[#f7efe6]">
+                              {ct.definition.title}
+                            </span>
+                            <span
+                              className={`text-[10px] font-semibold uppercase tracking-wider shrink-0 ${
+                                ct.claimed
+                                  ? 'text-[#6ee7b7]'
+                                  : ct.readyToClaim
+                                  ? 'text-[#fbbf24]'
+                                  : 'text-[#a798a3]'
                               }`}
                             >
-                              {o.completed ? '✓ ' : '• '}
-                              {o.text}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    );
-                  })
-                : sideQuests.map((sq) => {
-                    const pct = Math.min(100, Math.round((sq.current / Math.max(1, sq.target)) * 100));
-                    return (
-                      <div
-                        key={sq.definition.id}
-                        className={`rounded-md border p-3 ${
-                          sq.claimed
-                            ? 'border-[#1d4032] bg-[#0e1a16]'
-                            : sq.readyToClaim
-                            ? 'border-[#d97706] bg-[#1e150c]'
-                            : 'border-[#332433] bg-[#15101b]'
-                        }`}
-                      >
-                        <div className="flex items-baseline justify-between gap-2 mb-0.5">
-                          <span className="text-xs font-bold text-[#f7efe6]">
-                            {sq.definition.title}
-                          </span>
-                          <span
-                            className={`text-[10px] font-semibold uppercase tracking-wider shrink-0 ${
-                              sq.claimed
-                                ? 'text-[#6ee7b7]'
-                                : sq.readyToClaim
-                                ? 'text-[#fbbf24]'
-                                : 'text-[#a798a3]'
-                            }`}
-                          >
-                            {sq.claimed
-                              ? 'Resgatada'
-                              : sq.readyToClaim
-                              ? 'Pronta!'
-                              : sq.definition.regionLabel}
-                          </span>
+                              {ct.claimed ? 'Pago' : ct.readyToClaim ? 'Pronto!' : ct.definition.regionHint}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#b8abb4] mb-1.5">
+                            Alvo: {ct.definition.targetLabel} ({ct.definition.regionHint})
+                          </p>
+                          <div className="flex items-center justify-between text-[11px] mb-1 font-mono-num">
+                            <span className="text-[#d6cad2]">Alvos abatidos</span>
+                            <span className="text-[#fde68a]">
+                              {ct.current}/{ct.target}
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full rounded bg-[#231b2c] overflow-hidden mb-2">
+                            <div
+                              className={`h-full ${ct.completed ? 'bg-[#10b981]' : 'bg-[#e11d48]'}`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <div className="text-[10px] text-[#93c5fd] mb-2">
+                            Recompensa: +{ct.definition.reward.xp} XP ·{' '}
+                            {ct.definition.reward.items
+                              .map((r) => `${ITEM_CATALOG[r.itemId]?.name || r.itemId} x${r.qty}`)
+                              .join(', ')}
+                          </div>
+                          {ct.readyToClaim && (
+                            <button
+                              type="button"
+                              onClick={() => onClaimContract(ct.definition.id)}
+                              className="min-h-[38px] w-full rounded bg-[#d97706] hover:bg-[#b45309] text-xs font-semibold text-white"
+                            >
+                              Resgatar Contrato
+                            </button>
+                          )}
                         </div>
-                        <p className="text-[11px] text-[#b8abb4] mb-2">{sq.definition.summary}</p>
-                        <div className="flex items-center justify-between text-[11px] mb-1">
-                          <span className="text-[#d6cad2]">{sq.stepLabel}</span>
-                          <span className="font-mono-num text-[#fde68a]">
-                            {sq.current}/{sq.target}
-                          </span>
-                        </div>
-                        <div className="h-1.5 w-full rounded bg-[#231b2c] overflow-hidden mb-2">
-                          <div
-                            className={`h-full ${
-                              sq.completed ? 'bg-[#10b981]' : 'bg-[#e11d48]'
-                            }`}
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                        <div className="text-[10px] text-[#93c5fd] mb-2">
-                          Recompensa: +{sq.definition.reward.xp} XP ·{' '}
-                          {sq.definition.reward.items
-                            .map((r) => `${ITEM_CATALOG[r.itemId]?.name || r.itemId} x${r.qty}`)
-                            .join(', ')}
-                        </div>
-                        {sq.readyToClaim && (
-                          <button
-                            type="button"
-                            onClick={() => onClaimSideQuest(sq.definition.id)}
-                            className="min-h-[38px] w-full rounded bg-[#d97706] hover:bg-[#b45309] text-xs font-semibold text-white"
-                          >
-                            Resgatar Recompensa
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -1122,6 +1364,7 @@ interface PauseModalProps {
   hasAvailableUpdate: boolean;
   onUpdatePreferences: (patch: Partial<UserPreferences>) => void;
   onToggleGraphicsQuality: () => void;
+  onChangeDifficulty?: (difficulty: GameDifficulty) => void;
   onCheckUpdates: () => void;
   onOpenCredits: () => void;
   onOpenPrivacy: () => void;
@@ -1627,6 +1870,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   hasAvailableUpdate,
   onUpdatePreferences,
   onToggleGraphicsQuality,
+  onChangeDifficulty,
   onCheckUpdates,
   onOpenCredits,
   onOpenPrivacy,
@@ -1699,7 +1943,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           <div className="rounded bg-[#171220] border border-[#2c2234] py-2">
             <div className="text-[10px] text-[#a698a3]">Mapas</div>
             <div className="font-mono-num text-base font-bold text-white">
-              {save.discoveredMaps.length}/8
+              {save.discoveredMaps.length}/{WORLD_MAP_NODES.length}
             </div>
           </div>
           <div className="rounded bg-[#171220] border border-[#2c2234] py-2">
@@ -1718,6 +1962,38 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           >
             Retomar Jogo
           </button>
+
+          {onChangeDifficulty && (
+            <div className="rounded-md border border-[#3a2c40] bg-[#15101d] p-3">
+              <div className="flex items-baseline justify-between gap-2 mb-2">
+                <span className="text-xs font-semibold text-[#f5efe8]">
+                  Dificuldade {save.ngPlusCycle ? `· NG+${save.ngPlusCycle}` : ''}
+                </span>
+                <span className="text-[10px] text-[#b8abb4]">
+                  {DIFFICULTY_META[save.difficulty || 'normal'].label}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(['historia', 'normal', 'pesadelo'] as GameDifficulty[]).map((diff) => {
+                  const active = (save.difficulty || 'normal') === diff;
+                  return (
+                    <button
+                      key={diff}
+                      type="button"
+                      onClick={() => onChangeDifficulty(diff)}
+                      className={`min-h-[36px] rounded border text-[11px] font-semibold transition-colors ${
+                        active
+                          ? 'border-[#ef4444] bg-[#2a0c16] text-white'
+                          : 'border-[#2f2538] bg-[#191423] text-[#d5c8d1] hover:border-[#553e5c]'
+                      }`}
+                    >
+                      {DIFFICULTY_META[diff].label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <AudioAccessibilitySection
             idPrefix="pref"
@@ -1840,12 +2116,14 @@ export const PauseModal: React.FC<PauseModalProps> = ({
 interface GameOverModalProps {
   summary: RunSummarySnapshot;
   onRetry: () => void;
+  onStartNewGamePlus?: () => void;
   onReturnTitle: () => void;
 }
 
 export const GameOverModal: React.FC<GameOverModalProps> = ({
   summary,
   onRetry,
+  onStartNewGamePlus,
   onReturnTitle,
 }) => {
   const isVictory = summary.outcome === 'victory';
@@ -1904,6 +2182,15 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
         </div>
 
         <div className="flex flex-col gap-2.5">
+          {isVictory && onStartNewGamePlus && (
+            <button
+              type="button"
+              onClick={onStartNewGamePlus}
+              className="min-h-[48px] w-full rounded-md bg-[#d97706] hover:bg-[#b45309] text-white text-sm font-semibold"
+            >
+              Nova Campanha+ (NG+ Pesadelo)
+            </button>
+          )}
           <button
             type="button"
             data-start="true"

@@ -23,6 +23,22 @@ const PUZZLE_CLUE_DOC: Record<PuzzleId, { docId: string; missingTip: string }> =
     docId: 'doc_nina_dossier',
     missingTip: 'Dica: encontre o Dossiê do Sujeito 001 no Laboratório de Hawkins.',
   },
+  byers_lights: {
+    docId: 'doc_will_sketchbook',
+    missingTip: 'Dica: examine o Caderno de Esboços do Will dentro da Casa dos Byers.',
+  },
+  arcade_cipher: {
+    docId: 'doc_arcade_scores',
+    missingTip: 'Dica: leia a Tabela de Recordes do Dig Dug dentro do Palace Arcade.',
+  },
+  bunker_reactor: {
+    docId: 'doc_bunker_codes',
+    missingTip: 'Dica: encontre o Protocolo do Reator na sala de controle do Bunker Soviético.',
+  },
+  creel_attic_chimes: {
+    docId: 'doc_henry_journal',
+    missingTip: 'Dica: leia o Caderno de Henry Creel no Sótão da Mansão Creel.',
+  },
 };
 
 interface DialogueModalProps {
@@ -279,7 +295,7 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
   const pushInput = useCallback(
     (val: string, targetLen: number) => {
       setErrorMsg(null);
-      if (puzzleId === 'creel_clock') {
+      if (puzzleId === 'creel_clock' || puzzleId === 'creel_attic_chimes') {
         synthAudio.playSfx('clock_chime');
       } else {
         synthAudio.playSfx('pickup');
@@ -304,18 +320,56 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
   );
 
   useEffect(() => {
-    if (puzzleId !== 'lab_terminal') return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key >= '0' && e.key <= '9') {
-        e.preventDefault();
-        pushInput(e.key, 4);
-      } else if (e.key === 'Backspace') {
-        e.preventDefault();
-        setSeq((prev) => prev.slice(0, -1));
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    if (puzzleId === 'lab_terminal') {
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key >= '0' && e.key <= '9') {
+          e.preventDefault();
+          pushInput(e.key, 4);
+        } else if (e.key === 'Backspace') {
+          e.preventDefault();
+          setSeq((prev) => prev.slice(0, -1));
+        }
+      };
+      window.addEventListener('keydown', onKeyDown);
+      return () => window.removeEventListener('keydown', onKeyDown);
+    }
+    if (puzzleId === 'arcade_cipher') {
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+          e.preventDefault();
+          pushInput('UP', 4);
+        } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+          e.preventDefault();
+          pushInput('RIGHT', 4);
+        } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
+          e.preventDefault();
+          pushInput('DOWN', 4);
+        } else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+          e.preventDefault();
+          pushInput('LEFT', 4);
+        } else if (e.key === 'Backspace') {
+          e.preventDefault();
+          setSeq((prev) => prev.slice(0, -1));
+        }
+      };
+      window.addEventListener('keydown', onKeyDown);
+      return () => window.removeEventListener('keydown', onKeyDown);
+    }
+    if (puzzleId === 'bunker_reactor') {
+      const onKeyDown = (e: KeyboardEvent) => {
+        const up = e.key.toUpperCase();
+        if (up === 'A' || up === 'B' || up === 'C' || up === 'D') {
+          e.preventDefault();
+          pushInput(up, 4);
+        } else if (e.key === 'Backspace') {
+          e.preventDefault();
+          setSeq((prev) => prev.slice(0, -1));
+        }
+      };
+      window.addEventListener('keydown', onKeyDown);
+      return () => window.removeEventListener('keydown', onKeyDown);
+    }
+    return undefined;
   }, [puzzleId, pushInput]);
 
   return (
@@ -444,6 +498,185 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
                   }`}
                 >
                   {digit}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+
+        {puzzleId === 'byers_lights' && (
+          <>
+            <h2 className="font-display text-xl font-bold text-[#fef08a] mb-1">
+              Parede das Luzes de Natal — Casa dos Byers
+            </h2>
+            <p className="text-xs text-[#c7b9c0] mb-4">
+              Acenda as 3 lâmpadas na ordem da mensagem deixada por Will no Caderno de Esboços.
+            </p>
+            <div className="mb-4 flex items-center justify-center gap-3 py-3 rounded bg-[#18121d] border border-[#4a3428]">
+              {[0, 1, 2].map((idx) => (
+                <div
+                  key={idx}
+                  className="h-10 w-14 rounded border border-[#6e4c36] bg-[#211510] flex items-center justify-center font-display text-lg font-bold text-[#fde047]"
+                >
+                  {seq[idx] || '·'}
+                </div>
+              ))}
+            </div>
+            <div className="grid grid-cols-4 gap-2.5 mb-4">
+              {[
+                { letter: 'R', bulb: '#ef4444' },
+                { letter: 'U', bulb: '#3b82f6' },
+                { letter: 'N', bulb: '#eab308' },
+                { letter: 'H', bulb: '#22c55e' },
+                { letter: 'E', bulb: '#f97316' },
+                { letter: 'L', bulb: '#a855f7' },
+                { letter: 'P', bulb: '#06b6d4' },
+                { letter: 'W', bulb: '#ec4899' },
+              ].map((item) => (
+                <button
+                  key={item.letter}
+                  type="button"
+                  onClick={() => pushInput(item.letter, 3)}
+                  aria-label={`Lâmpada letra ${item.letter}`}
+                  className="min-h-[54px] rounded-md border border-[#4b384c] bg-[#1a1322] hover:bg-[#2a1d35] flex flex-col items-center justify-center gap-1 transition-colors"
+                >
+                  <span
+                    className="h-3 w-3 rounded-full"
+                    style={{ backgroundColor: item.bulb, boxShadow: `0 0 10px ${item.bulb}` }}
+                    aria-hidden="true"
+                  />
+                  <span className="font-display text-base font-bold text-[#f7efe6]">
+                    {item.letter}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+
+        {puzzleId === 'arcade_cipher' && (
+          <>
+            <h2 className="font-display text-xl font-bold text-[#67e8f9] mb-1">
+              Modo Diagnóstico — Fliperama Dig Dug
+            </h2>
+            <p className="text-xs text-[#b8c4cf] mb-4">
+              Execute a sequência de 4 direções do joystick (ou setas do teclado) anotada na Tabela de Recordes.
+            </p>
+            <div className="mb-4 flex items-center justify-center gap-2 py-3 rounded bg-[#0c1220] border border-[#1d3b5c]">
+              {[0, 1, 2, 3].map((idx) => {
+                const arrowMap: Record<string, string> = {
+                  UP: '↑',
+                  RIGHT: '→',
+                  DOWN: '↓',
+                  LEFT: '←',
+                };
+                return (
+                  <div
+                    key={idx}
+                    className="h-10 w-12 rounded border border-[#2a4e73] bg-[#101c30] flex items-center justify-center font-mono-num text-lg font-bold text-[#67e8f9]"
+                  >
+                    {seq[idx] ? arrowMap[seq[idx]] || seq[idx] : '•'}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="grid grid-cols-3 gap-2 mb-4 max-w-[260px] mx-auto">
+              <div />
+              <button
+                type="button"
+                onClick={() => pushInput('UP', 4)}
+                aria-label="Direção Cima"
+                className="min-h-[48px] rounded-md border border-[#1e4b6d] bg-[#112238] hover:bg-[#193556] text-sm font-bold text-[#cffafe]"
+              >
+                ↑ Cima
+              </button>
+              <div />
+              <button
+                type="button"
+                onClick={() => pushInput('LEFT', 4)}
+                aria-label="Direção Esquerda"
+                className="min-h-[48px] rounded-md border border-[#1e4b6d] bg-[#112238] hover:bg-[#193556] text-sm font-bold text-[#cffafe]"
+              >
+                ← Esq
+              </button>
+              <button
+                type="button"
+                onClick={() => pushInput('DOWN', 4)}
+                aria-label="Direção Baixo"
+                className="min-h-[48px] rounded-md border border-[#1e4b6d] bg-[#112238] hover:bg-[#193556] text-sm font-bold text-[#cffafe]"
+              >
+                ↓ Baixo
+              </button>
+              <button
+                type="button"
+                onClick={() => pushInput('RIGHT', 4)}
+                aria-label="Direção Direita"
+                className="min-h-[48px] rounded-md border border-[#1e4b6d] bg-[#112238] hover:bg-[#193556] text-sm font-bold text-[#cffafe]"
+              >
+                Dir →
+              </button>
+            </div>
+          </>
+        )}
+
+        {puzzleId === 'bunker_reactor' && (
+          <>
+            <h2 className="font-display text-xl font-bold text-[#fca5a5] mb-1">
+              Painel do Reator — Bunker Soviético
+            </h2>
+            <p className="text-xs text-[#c7b9c0] mb-4">
+              Acione as 4 válvulas de contenção na sequência exata do Protocolo do Reator.
+            </p>
+            <div className="mb-4 flex items-center justify-center gap-2.5 py-3 rounded bg-[#140d14] border border-[#5c1c2a]">
+              {[0, 1, 2, 3].map((idx) => (
+                <div
+                  key={idx}
+                  className="h-10 w-12 rounded border border-[#7f1d1d] bg-[#210d14] flex items-center justify-center font-mono-num text-lg font-bold text-[#fda4af]"
+                >
+                  {seq[idx] || '—'}
+                </div>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 mb-4">
+              {[
+                { code: 'A', label: 'Válvula A · Alfa', tone: 'border-[#dc2626] bg-[#2a0d14] hover:bg-[#3f121d]' },
+                { code: 'B', label: 'Válvula B · Beta', tone: 'border-[#2563eb] bg-[#0e1a2e] hover:bg-[#16294a]' },
+                { code: 'C', label: 'Válvula C · Gama', tone: 'border-[#ca8a04] bg-[#261c0a] hover:bg-[#3b2c0f]' },
+                { code: 'D', label: 'Válvula D · Delta', tone: 'border-[#059669] bg-[#0c221b] hover:bg-[#13362b]' },
+              ].map((v) => (
+                <button
+                  key={v.code}
+                  type="button"
+                  onClick={() => pushInput(v.code, 4)}
+                  className={`min-h-[50px] rounded-md border text-xs font-bold text-[#f7efe6] transition-colors ${v.tone}`}
+                >
+                  {v.label}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+
+        {puzzleId === 'creel_attic_chimes' && (
+          <>
+            <h2 className="font-display text-xl font-bold text-[#e9d5ff] mb-1">
+              Sinos Invertidos — Sótão Creel
+            </h2>
+            <p className="text-xs text-[#c7b9c0] mb-4">
+              Reverta o tempo tocando as 4 badaladas no sentido anti-horário registrado por Henry.
+            </p>
+            <div className="mb-4 text-center font-mono-num text-sm text-[#e9d5ff] py-2.5 rounded bg-[#181020] border border-[#5b21b6]">
+              Eco Temporal: {seq.length > 0 ? seq.join(' → ') : 'Aguardando...'}
+            </div>
+            <div className="grid grid-cols-2 gap-3 mb-4">
+              {['12', '9', '6', '3'].map((hr) => (
+                <button
+                  key={hr}
+                  type="button"
+                  onClick={() => pushInput(hr, 4)}
+                  className="min-h-[52px] rounded-md border border-[#6d28d9] bg-[#1e1230] hover:bg-[#2d1a47] font-display text-lg font-bold text-[#f3e8ff]"
+                >
+                  {hr}:00
                 </button>
               ))}
             </div>

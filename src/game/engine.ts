@@ -28,6 +28,7 @@ import {
   computeEnemyMaterialDrop,
   computeInvestigationBonuses,
   countReadyRpgNotifications,
+  getDifficultyMultipliers,
 } from './rpgSystems';
 import {
   computeCampaignChapter,
@@ -52,6 +53,7 @@ import type {
   EnemyKind,
   EnemyRuntime,
   FloatingText,
+  GameDifficulty,
   GameMapDefinition,
   HazardZone,
   MapId,
@@ -94,9 +96,18 @@ export interface HudSnapshot {
   shieldActive: boolean;
   speedBuffActive: boolean;
   score: number;
+  difficulty: GameDifficulty;
+  ngPlusCycle: number;
+  survival: {
+    active: boolean;
+    wave: number;
+    enemiesRemaining: number;
+    score: number;
+  } | null;
   rpgBadges: {
     readySideQuests: number;
     readyInvestigations: number;
+    readyContracts: number;
   };
   minimap: {
     width: number;
@@ -193,6 +204,9 @@ export class StrangerThingsEngine {
   private vecnaShieldHintShown = false;
   private lastPointerAimTime = -10;
   private unsubscribeHdTextures: (() => void) | null = null;
+  private survivalActive = false;
+  private survivalWave = 0;
+  private survivalScore = 0;
 
   constructor(canvas: HTMLCanvasElement, initialSave: SaveGameData, callbacks: EngineCallbacks) {
     this.canvas = canvas;
@@ -562,10 +576,70 @@ export class StrangerThingsEngine {
   public travelToMap(mapId: MapId): void {
     const dest = GAME_MAPS[mapId];
     if (!dest) return;
+    this.survivalActive = false;
     this.loadMap(mapId, dest.checkpointPos.x, dest.checkpointPos.y, true);
     synthAudio.playSfx('portal');
     this.callbacks.onSoundCue?.('portal');
     this.callbacks.onNotice(`Viagem rápida: ${dest.name}`, 'info');
+  }
+
+  public startSurvivalMode(): void {
+    const arena = GAME_MAPS.dimension_x;
+    this.survivalActive = true;
+    this.survivalWave = 1;
+    this.survivalScore = 0;
+    this.loadMap('dimension_x', 17 * arena.tileSize, 12 * arena.tileSize, false);
+    this.player.hp = this.player.maxHp;
+    this.player.energy = this.player.maxEnergy;
+    this.player.curseSlowTimer = 0;
+    this.enemies = [];
+    this.spawnSurvivalWave(1);
+    synthAudio.playSfx('clock_chime');
+    this.callbacks.onSoundCue?.('boss_phase');
+    this.callbacks.onNotice(
+      'Modo Sobrevivência iniciado na Dimensão X! Onda 1 — resista às Ondas da Fenda!',
+      'warning'
+    );
+    this.emitHud();
+  }
+
+  public stopSurvivalMode(): void {
+    if (!this.survivalActive) return;
+    this.survivalActive = false;
+    const dest = GAME_MAPS.hawkins;
+    this.loadMap('hawkins', dest.checkpointPos.x, dest.checkpointPos.y, true);
+    this.callbacks.onNotice('Você saiu da Arena das Ondas da Fenda e retornou a Hawkins.', 'info');
+    this.emitHud();
+  }
+
+  private spawnSurvivalWave(wave: number): void {
+    const ts = this.map.tileSize;
+    const ringPoints = [
+      { x: 12.5 * ts, y: 8.5 * ts },
+      { x: 21.5 * ts, y: 8.5 * ts },
+      { x: 12.5 * ts, y: 15.5 * ts },
+      { x: 21.5 * ts, y: 15.5 * ts },
+      { x: 17 * ts, y: 7 * ts },
+      { x: 17 * ts, y: 17 * ts },
+    ];
+    const pool: EnemyKind[] =
+      wave <= 2
+        ? ['demodog', 'mist_hound', 'demobat', 'spore_spider']
+        : wave <= 4
+        ? ['mist_hound', 'spore_spider', 'bunker_sentry', 'demogorgon']
+        : ['mist_hound', 'spore_spider', 'demogorgon', 'crimson_demogorgon', 'henry_echo'];
+    const count = Math.min(6, 2 + wave);
+    for (let i = 0; i < count; i++) {
+      const pt = ringPoints[i % ringPoints.length];
+      const kind = pool[(wave + i) % pool.length];
+      const spawned = this.spawnEnemy(`surv_w${wave}_${i}`, kind, pt.x, pt.y, false);
+      const waveScale = 1 + (wave - 1) * 0.14;
+      spawned.hp = Math.round(spawned.hp * waveScale);
+      spawned.maxHp = spawned.hp;
+      spawned.damage = Math.round(spawned.damage * (1 + (wave - 1) * 0.08));
+      this.enemies.push(spawned);
+      this.spawnParticles(pt.x, pt.y, 12, '#f97316', 120, true);
+    }
   }
 
   public healAndClearCurse(
@@ -728,11 +802,17 @@ export class StrangerThingsEngine {
       this.ensureMapTerrainBaked();
     }
 
-    // Spawn enemies for this map (skip already defeated bosses)
+    if (mapId !== 'dimension_x') {
+      this.survivalActive = false;
+    }
+
+    // Spawn enemies for this map (skip already defeated bosses; survival spawns its own waves)
     this.enemies = [];
-    for (const sp of this.map.enemySpawns) {
-      if (sp.isBoss && this.save.defeatedBosses.includes(sp.kind)) continue;
-      this.enemies.push(this.spawnEnemy(sp.id, sp.kind, sp.x, sp.y, !!sp.isBoss));
+    if (!this.survivalActive) {
+      for (const sp of this.map.enemySpawns) {
+        if (sp.isBoss && this.save.defeatedBosses.includes(sp.kind)) continue;
+        this.enemies.push(this.spawnEnemy(sp.id, sp.kind, sp.x, sp.y, !!sp.isBoss));
+      }
     }
 
     // Snap camera immediately
@@ -1192,6 +1272,144 @@ export class StrangerThingsEngine {
         }
         tctx.restore();
       }
+    } else if (this.map.biome === 'arcade_interior') {
+      const cabinets: Array<{ x: number; y: number; color: string }> = [
+        { x: 4.5 * ts, y: 15.8 * ts, color: '#ec4899' },
+        { x: 7.5 * ts, y: 15.8 * ts, color: '#38bdf8' },
+        { x: 26.5 * ts, y: 15.8 * ts, color: '#a855f7' },
+        { x: 29.5 * ts, y: 15.8 * ts, color: '#f59e0b' },
+        { x: 13.5 * ts, y: 4.5 * ts, color: '#22c55e' },
+        { x: 20.5 * ts, y: 4.5 * ts, color: '#ec4899' },
+      ];
+      for (const cab of cabinets) {
+        if (isClearForProp(cab.x, cab.y, 58)) {
+          drawBakedSceneryProp(tctx, 'arcade_cabinet', cab.x, cab.y, cab.color);
+        }
+      }
+    } else if (this.map.biome === 'starcourt_mall') {
+      for (const [mx, my] of [
+        [11.5 * ts, 9.5 * ts],
+        [22.5 * ts, 9.5 * ts],
+        [11.5 * ts, 16.5 * ts],
+        [22.5 * ts, 16.5 * ts],
+      ]) {
+        if (isClearForProp(mx, my, 58)) {
+          drawBakedSceneryProp(tctx, 'hawkins_bench', mx, my);
+        }
+      }
+      if (isClearForProp(6 * ts, 7.6 * ts, 40)) {
+        drawBakedSceneryProp(tctx, 'mall_counter', 6 * ts, 7.6 * ts);
+      }
+      if (isClearForProp(27.5 * ts, 8.2 * ts, 56)) {
+        drawBakedSceneryProp(tctx, 'mall_counter', 27.5 * ts, 8.2 * ts);
+      }
+    } else if (this.map.biome === 'police_station') {
+      for (const [px, py] of [
+        [4.5 * ts, 6.2 * ts],
+        [12 * ts, 16.5 * ts],
+        [22 * ts, 16.5 * ts],
+        [26 * ts, 17 * ts],
+      ]) {
+        if (isClearForProp(px, py, 56)) {
+          drawBakedSceneryProp(tctx, 'police_desk', px, py);
+        }
+      }
+    } else if (this.map.biome === 'byers_house') {
+      for (const [bx, by] of [
+        [10 * ts, 13.5 * ts],
+        [17.5 * ts, 13.5 * ts],
+      ]) {
+        if (isClearForProp(bx, by, 58)) {
+          drawBakedSceneryProp(tctx, 'creel_table', bx, by);
+        }
+      }
+      if (isClearForProp(26.5 * ts, 11.8 * ts, 56)) {
+        drawBakedSceneryProp(tctx, 'hawkins_bench', 26.5 * ts, 11.8 * ts);
+      }
+    } else if (this.map.biome === 'hawkins_library') {
+      for (const [lx, ly] of [
+        [12.5 * ts, 14.5 * ts],
+        [21.5 * ts, 14.5 * ts],
+        [4 * ts, 6.5 * ts],
+        [30 * ts, 6.5 * ts],
+        [4 * ts, 17.5 * ts],
+        [30 * ts, 17.5 * ts],
+      ]) {
+        if (isClearForProp(lx, ly, 58)) {
+          drawBakedSceneryProp(tctx, 'library_shelf', lx, ly);
+        }
+      }
+    } else if (this.map.biome === 'russian_bunker') {
+      for (const [bx, by] of [
+        [5.5 * ts, 9.5 * ts],
+        [27.5 * ts, 9.5 * ts],
+        [5.5 * ts, 15.5 * ts],
+        [27.5 * ts, 15.5 * ts],
+      ]) {
+        if (isClearForProp(bx, by, 62)) {
+          drawBakedSceneryProp(tctx, 'lab_pod', bx, by);
+        }
+      }
+    } else if (this.map.biome === 'creel_attic') {
+      for (const [cx, cy] of [
+        [9.5 * ts, 8 * ts],
+        [24.5 * ts, 8 * ts],
+        [9.5 * ts, 16 * ts],
+        [24.5 * ts, 16 * ts],
+      ]) {
+        if (isClearForProp(cx, cy, 62)) {
+          drawBakedSceneryProp(tctx, 'creel_table', cx, cy);
+        }
+      }
+    } else if (this.map.biome === 'mirkwood_depths' || this.map.biome === 'lovers_lake_rift') {
+      for (const [rx, ry] of [
+        [11 * ts, 7 * ts],
+        [23 * ts, 7 * ts],
+        [11 * ts, 16 * ts],
+        [23 * ts, 16 * ts],
+      ]) {
+        if (isClearForProp(rx, ry, 64)) {
+          drawBakedSceneryProp(tctx, 'rift_crack', rx, ry);
+        }
+      }
+    } else if (
+      this.map.biome === 'upside_down_town' ||
+      this.map.biome === 'dimension_x' ||
+      this.map.biome === 'mind_lair'
+    ) {
+      for (let r = 3; r < h - 3; r += 4) {
+        for (let col = 4; col < w - 4; col += 6) {
+          if (tiles[r][col] === 7) {
+            const wx = col * ts + ts / 2;
+            const wy = r * ts + ts / 2;
+            if (isClearForProp(wx, wy, 64)) {
+              drawBakedSceneryProp(
+                tctx,
+                (r + col) % 2 === 0 ? 'vine_cluster' : 'rift_crack',
+                wx,
+                wy
+              );
+            }
+          }
+        }
+      }
+      if (this.map.biome === 'mind_lair' || this.map.biome === 'dimension_x') {
+        tctx.save();
+        tctx.translate(17 * ts, 12 * ts);
+        tctx.strokeStyle =
+          this.map.biome === 'dimension_x'
+            ? 'rgba(249, 115, 22, 0.34)'
+            : 'rgba(225, 29, 72, 0.38)';
+        tctx.lineWidth = 3.5;
+        tctx.beginPath();
+        tctx.arc(0, 0, 4.4 * ts, 0, Math.PI * 2);
+        tctx.stroke();
+        tctx.lineWidth = 1.8;
+        tctx.beginPath();
+        tctx.arc(0, 0, 3.1 * ts, 0, Math.PI * 2);
+        tctx.stroke();
+        tctx.restore();
+      }
     }
 
     this.mapTerrainCanvas = c;
@@ -1261,9 +1479,58 @@ export class StrangerThingsEngine {
         xp: 600,
         windup: 0.68,
       },
+      mist_hound: {
+        name: 'Cão da Névoa',
+        hp: 105,
+        speed: 154,
+        damage: 17,
+        radius: 16,
+        xp: 58,
+        windup: 0.38,
+      },
+      bunker_sentry: {
+        name: 'Sentinela do Bunker',
+        hp: 120,
+        speed: 62,
+        damage: 18,
+        radius: 16,
+        xp: 64,
+        windup: 0.54,
+      },
+      spore_spider: {
+        name: 'Aranha de Esporos',
+        hp: 128,
+        speed: 124,
+        damage: 19,
+        radius: 17,
+        xp: 72,
+        windup: 0.5,
+      },
+      crimson_demogorgon: {
+        name: 'Demogorgon Carmesim',
+        hp: 460,
+        speed: 122,
+        damage: 25,
+        radius: 26,
+        xp: 320,
+        windup: 0.58,
+      },
+      henry_echo: {
+        name: 'Eco de Henry (001)',
+        hp: 510,
+        speed: 106,
+        damage: 25,
+        radius: 24,
+        xp: 360,
+        windup: 0.62,
+      },
     };
 
     const cfg = configs[kind];
+    const diffMults = getDifficultyMultipliers(this.save.difficulty, this.save.ngPlusCycle);
+    const scaledHp = Math.max(20, Math.round(cfg.hp * diffMults.enemyHpMult));
+    const scaledDmg = Math.max(5, Math.round(cfg.damage * diffMults.enemyDamageMult));
+    const scaledXp = Math.max(10, Math.round(cfg.xp * diffMults.xpMult));
     return {
       id: `${spawnId}_${this.nextEntityId++}`,
       spawnId,
@@ -1277,11 +1544,11 @@ export class StrangerThingsEngine {
       homeX: x,
       homeY: y,
       radius: cfg.radius,
-      hp: cfg.hp,
-      maxHp: cfg.hp,
+      hp: scaledHp,
+      maxHp: scaledHp,
       speed: cfg.speed,
-      damage: cfg.damage,
-      xpReward: cfg.xp,
+      damage: scaledDmg,
+      xpReward: scaledXp,
       state: 'idle',
       stateTimer: 0,
       attackCooldown: 0.6 + Math.random() * 0.7,
@@ -1997,6 +2264,28 @@ export class StrangerThingsEngine {
         this.callbacks.onNotice(`Âncora Psíquica purificada (${count}/3)!`, 'success');
       }
       this.persistAutoSave();
+    } else if (target.kind === 'dynamic_rift') {
+      const prevCleared = this.save.clearedRifts || [];
+      if (prevCleared.includes(target.id)) {
+        this.callbacks.onNotice('Esta Fenda Dinâmica já foi selada.', 'info');
+        return;
+      }
+      this.save.clearedRifts = [...prevCleared, target.id];
+      this.save.inventory = addItemToInventory(this.save.inventory, 'dimension_shard', 1);
+      this.save.inventory = addItemToInventory(this.save.inventory, 'rift_crystal', 1);
+      this.save.stats.score += 550;
+      this.save.stats.bestScore = Math.max(this.save.stats.bestScore, this.save.stats.score);
+      this.grantPartyXp(140);
+      this.trauma = Math.min(1, this.trauma + 0.48);
+      this.spawnParticles(target.x, target.y - 10, 32, '#f97316', 210, true);
+      this.spawnFloatingText(target.x, target.y - 28, 'FENDA SELADA! +Fragmento X', '#fde047', true);
+      synthAudio.playSfx('puzzle_ok');
+      this.callbacks.onSoundCue?.('puzzle_ok');
+      this.callbacks.onNotice(
+        `Fenda Dinâmica purificada (${this.save.clearedRifts.length}/5)! +1 Fragmento da Dimensão X e +1 Cristal de Fenda.`,
+        'success'
+      );
+      this.persistAutoSave();
     }
     this.emitHud();
   }
@@ -2036,17 +2325,44 @@ export class StrangerThingsEngine {
       const dist = Math.hypot(dx, dy);
       const angToPlayer = Math.atan2(dy, dx);
 
-      // Boss phase transitions with crisp readable roar beat
-      if (e.kind === 'alpha_demogorgon' && e.hp < e.maxHp * 0.5 && e.bossPhase === 1) {
+      // Boss & Sub-Boss phase transitions with crisp readable roar beat
+      if (
+        (e.kind === 'alpha_demogorgon' || e.kind === 'crimson_demogorgon') &&
+        e.hp < e.maxHp * 0.5 &&
+        e.bossPhase === 1
+      ) {
         e.bossPhase = 2;
         e.state = 'recover';
         e.stateTimer = 0.55;
         e.hasAttackToken = false;
         this.trauma = Math.min(1, this.trauma + 0.5);
-        this.spawnParticles(e.x, e.y, 26, '#f43f5e', 190, true);
-        this.spawnFloatingText(e.x, e.y - 36, 'FASE 2 — FÚRIA ALFA!', '#f43f5e', true);
+        this.spawnParticles(
+          e.x,
+          e.y,
+          26,
+          e.kind === 'crimson_demogorgon' ? '#f97316' : '#f43f5e',
+          190,
+          true
+        );
+        this.spawnFloatingText(
+          e.x,
+          e.y - 36,
+          e.kind === 'crimson_demogorgon' ? 'FASE 2 — FÚRIA CARMESIM!' : 'FASE 2 — FÚRIA ALFA!',
+          '#f43f5e',
+          true
+        );
         synthAudio.playSfx('clock_chime');
         this.callbacks.onSoundCue?.('boss_phase');
+      } else if (e.kind === 'henry_echo' && e.hp < e.maxHp * 0.5 && e.bossPhase === 1) {
+        e.bossPhase = 2;
+        e.state = 'recover';
+        e.stateTimer = 0.55;
+        e.hasAttackToken = false;
+        this.trauma = Math.min(1, this.trauma + 0.5);
+        this.spawnParticles(e.x, e.y, 28, '#c026d3', 195, true);
+        this.spawnFloatingText(e.x, e.y - 38, 'FASE 2 — ECO DE 001!', '#f0abfc', true);
+        synthAudio.playSfx('clock_chime');
+        this.callbacks.onSoundCue?.('clock_chime');
       } else if (e.kind === 'vecna') {
         if (e.hp < e.maxHp * 0.66 && e.bossPhase === 1) {
           e.bossPhase = 2;
@@ -2115,34 +2431,34 @@ export class StrangerThingsEngine {
           if (dist < 280 && e.attackCooldown <= 0 && canAcquireAttackToken(this.enemies, 3)) {
             this.beginEnemyWindup(e, p.x, p.y);
           }
-        } else if (e.kind === 'thrall') {
-          // Policy 2: Ranged Psychic Kiter (backs away if too close, fires telegraphed bolt)
+        } else if (e.kind === 'thrall' || e.kind === 'bunker_sentry') {
+          // Policy 2: Ranged Psychic Kiter / Armored Bunker Sentry
           if (dist < 130) {
             moveVx = -Math.cos(angToPlayer) * e.speed * 0.85;
             moveVy = -Math.sin(angToPlayer) * e.speed * 0.85;
-          } else if (dist > 235) {
+          } else if (dist > 245) {
             moveVx = Math.cos(angToPlayer) * e.speed;
             moveVy = Math.sin(angToPlayer) * e.speed;
           } else {
-            // Strafe gently
-            moveVx = Math.cos(angToPlayer + (Math.PI / 2) * e.orbitSign) * e.speed * 0.6;
-            moveVy = Math.sin(angToPlayer + (Math.PI / 2) * e.orbitSign) * e.speed * 0.6;
+            moveVx = Math.cos(angToPlayer + (Math.PI / 2) * e.orbitSign) * e.speed * 0.55;
+            moveVy = Math.sin(angToPlayer + (Math.PI / 2) * e.orbitSign) * e.speed * 0.55;
           }
-          if (dist < 290 && e.attackCooldown <= 0 && canAcquireAttackToken(this.enemies, 3)) {
+          if (dist < 310 && e.attackCooldown <= 0 && canAcquireAttackToken(this.enemies, 3)) {
             this.beginEnemyWindup(e, p.x, p.y);
           }
-        } else if (e.kind === 'demobat') {
-          // Policy 3: Swooping Orbiter / Flanker
-          const ideal = 135;
+        } else if (e.kind === 'demobat' || e.kind === 'spore_spider') {
+          // Policy 3: Swooping Orbiter / Spore Flanker
+          const ideal = e.kind === 'spore_spider' ? 155 : 135;
           const radial = dist > ideal ? 0.55 : -0.35;
           const tangent = angToPlayer + (Math.PI / 2) * e.orbitSign;
           moveVx = (Math.cos(angToPlayer) * radial + Math.cos(tangent) * 0.85) * e.speed;
           moveVy = (Math.sin(angToPlayer) * radial + Math.sin(tangent) * 0.85) * e.speed;
-          if (dist < 185 && e.attackCooldown <= 0 && canAcquireAttackToken(this.enemies, 3)) {
+          const attackDist = e.kind === 'spore_spider' ? 235 : 185;
+          if (dist < attackDist && e.attackCooldown <= 0 && canAcquireAttackToken(this.enemies, 3)) {
             this.beginEnemyWindup(e, p.x, p.y);
           }
-        } else if (e.kind === 'vecna') {
-          // Policy 4: Multi-phase Boss — hovers menacingly at mid-range, casts clock curse & crimson lightning
+        } else if (e.kind === 'vecna' || e.kind === 'henry_echo') {
+          // Policy 4: Psychic Boss / Sub-Boss — hovers at mid-range, casts bolts & clock curses
           if (dist > 220) {
             moveVx = Math.cos(angToPlayer) * e.speed;
             moveVy = Math.sin(angToPlayer) * e.speed;
@@ -2157,10 +2473,10 @@ export class StrangerThingsEngine {
             this.beginEnemyWindup(e, p.x, p.y);
           }
         } else {
-          // Policy 5: Chaser / Heavy Lunge Charger (Demodog, Demogorgon, Alpha Demogorgon)
+          // Policy 5: Chaser / Heavy Lunge Charger (Demodog, Mist Hound, Demogorgon, Alpha, Crimson)
           moveVx = Math.cos(angToPlayer) * e.speed;
           moveVy = Math.sin(angToPlayer) * e.speed;
-          const attackDist = e.kind === 'demodog' ? 140 : 165;
+          const attackDist = e.kind === 'demodog' || e.kind === 'mist_hound' ? 150 : 172;
           if (dist < attackDist && e.attackCooldown <= 0 && (e.isBoss || canAcquireAttackToken(this.enemies, 3))) {
             this.beginEnemyWindup(e, p.x, p.y);
           }
@@ -2230,6 +2546,108 @@ export class StrangerThingsEngine {
       e.state = 'recover';
       e.stateTimer = 0.4;
       e.hasAttackToken = false;
+    } else if (e.kind === 'bunker_sentry') {
+      // Twin laser burst
+      for (const offset of [-0.1, 0.1]) {
+        const a = aimToTarget + offset;
+        this.projectiles.push({
+          id: this.nextEntityId++,
+          fromPlayer: false,
+          x: e.x,
+          y: e.y,
+          vx: Math.cos(a) * 355,
+          vy: Math.sin(a) * 355,
+          radius: 7,
+          damage: Math.round(e.damage * 0.85),
+          color: '#fef08a',
+          glowColor: '#ef4444',
+          life: 0,
+          maxLife: 1.45,
+          kind: 'vecna_bolt',
+        });
+      }
+      e.attackCooldown = 1.85;
+      e.state = 'recover';
+      e.stateTimer = 0.42;
+      e.hasAttackToken = false;
+    } else if (e.kind === 'spore_spider') {
+      // Fires toxic venom orb + drops spore hazard at target
+      this.projectiles.push({
+        id: this.nextEntityId++,
+        fromPlayer: false,
+        x: e.x,
+        y: e.y,
+        vx: Math.cos(aimToTarget) * 320,
+        vy: Math.sin(aimToTarget) * 320,
+        radius: 8,
+        damage: e.damage,
+        color: '#f0abfc',
+        glowColor: '#a855f7',
+        life: 0,
+        maxLife: 1.3,
+        kind: 'vecna_bolt',
+      });
+      this.hazards.push({
+        id: this.nextEntityId++,
+        x: p.x,
+        y: p.y,
+        radius: 68,
+        maxRadius: 68,
+        warningTimer: 0.65,
+        initialWarning: 0.65,
+        activeTimer: 0.3,
+        damage: Math.round(e.damage * 0.85),
+        color: '#a855f7',
+        kind: 'spore_ring',
+      });
+      e.attackCooldown = 2.1;
+      e.state = 'recover';
+      e.stateTimer = 0.45;
+      e.hasAttackToken = false;
+    } else if (e.kind === 'henry_echo') {
+      const roll = Math.random();
+      if (e.bossPhase >= 2 && roll < 0.5) {
+        synthAudio.playSfx('clock_chime');
+        this.callbacks.onSoundCue?.('clock_chime');
+        this.hazards.push({
+          id: this.nextEntityId++,
+          x: p.x,
+          y: p.y,
+          radius: 86,
+          maxRadius: 86,
+          warningTimer: 0.72,
+          initialWarning: 0.72,
+          activeTimer: 0.36,
+          damage: e.damage,
+          color: '#c026d3',
+          kind: 'clock_curse',
+        });
+      } else {
+        const bolts = e.bossPhase >= 2 ? 4 : 3;
+        for (let i = 0; i < bolts; i++) {
+          const spread = (i - (bolts - 1) / 2) * 0.24;
+          const a = angToPlayer + spread;
+          this.projectiles.push({
+            id: this.nextEntityId++,
+            fromPlayer: false,
+            x: e.x,
+            y: e.y,
+            vx: Math.cos(a) * 315,
+            vy: Math.sin(a) * 315,
+            radius: 8,
+            damage: Math.round(e.damage * 0.85),
+            color: '#f5d0fe',
+            glowColor: '#c026d3',
+            life: 0,
+            maxLife: 1.5,
+            kind: 'vecna_bolt',
+          });
+        }
+      }
+      e.attackCooldown = e.bossPhase >= 2 ? 1.5 : 1.85;
+      e.state = 'recover';
+      e.stateTimer = 0.44;
+      e.hasAttackToken = false;
     } else if (e.kind === 'vecna') {
       // Multi-phase Vecna moveset!
       const roll = Math.random();
@@ -2297,27 +2715,34 @@ export class StrangerThingsEngine {
       e.stateTimer = 0.45;
       e.hasAttackToken = false;
     } else {
-      // Lunge / Dive Attack (Demodog, Demobat, Demogorgon, Alpha Demogorgon)
-      const lungeSpd = e.kind === 'demodog' ? 370 : e.kind === 'demobat' ? 390 : 340;
+      // Lunge / Dive Attack (Demodog, Mist Hound, Demobat, Demogorgon, Alpha, Crimson)
+      const lungeSpd =
+        e.kind === 'mist_hound'
+          ? 425
+          : e.kind === 'demodog'
+          ? 370
+          : e.kind === 'demobat'
+          ? 390
+          : 345;
       e.vx = Math.cos(aimToTarget) * lungeSpd;
       e.vy = Math.sin(aimToTarget) * lungeSpd;
       e.state = 'attack';
       e.stateTimer = 0.34;
-      e.attackCooldown = e.isBoss ? 1.5 : 1.7;
+      e.attackCooldown = e.isBoss ? 1.48 : 1.7;
 
-      // Alpha Demogorgon Phase 2 adds a ground slam shockwave
-      if (e.kind === 'alpha_demogorgon' && e.bossPhase === 2) {
+      // Alpha & Crimson Demogorgon Phase 2 adds a ground slam shockwave
+      if ((e.kind === 'alpha_demogorgon' || e.kind === 'crimson_demogorgon') && e.bossPhase === 2) {
         this.hazards.push({
           id: this.nextEntityId++,
           x: e.x,
           y: e.y,
-          radius: 110,
-          maxRadius: 110,
+          radius: 112,
+          maxRadius: 112,
           warningTimer: 0.5,
           initialWarning: 0.5,
           activeTimer: 0.3,
           damage: e.damage,
-          color: '#ef4444',
+          color: e.kind === 'crimson_demogorgon' ? '#f97316' : '#ef4444',
           kind: 'spore_ring',
         });
       }
@@ -2536,7 +2961,7 @@ export class StrangerThingsEngine {
         }
       }
 
-      // Boss defeat handling
+      // Boss & Sub-Boss defeat handling
       if (e.kind === 'alpha_demogorgon') {
         if (!this.save.defeatedBosses.includes('alpha_demogorgon')) {
           this.save.defeatedBosses = [...this.save.defeatedBosses, 'alpha_demogorgon'];
@@ -2552,6 +2977,26 @@ export class StrangerThingsEngine {
         this.persistAutoSave();
         this.callbacks.onNotice(
           'Demogorgon Alfa derrotado! A fenda para o Mundo Invertido foi aberta!',
+          'success'
+        );
+      } else if (e.kind === 'crimson_demogorgon' && e.isBoss) {
+        if (!this.save.defeatedBosses.includes('crimson_demogorgon')) {
+          this.save.defeatedBosses = [...this.save.defeatedBosses, 'crimson_demogorgon'];
+        }
+        this.save.flags = { ...this.save.flags, crimson_demogorgon_defeated: true };
+        this.persistAutoSave();
+        this.callbacks.onNotice(
+          'Sub-chefe Demogorgon Carmesim derrotado! Fragmentos da Dimensão X coletados!',
+          'success'
+        );
+      } else if (e.kind === 'henry_echo' && e.isBoss) {
+        if (!this.save.defeatedBosses.includes('henry_echo')) {
+          this.save.defeatedBosses = [...this.save.defeatedBosses, 'henry_echo'];
+        }
+        this.save.flags = { ...this.save.flags, henry_echo_defeated: true };
+        this.persistAutoSave();
+        this.callbacks.onNotice(
+          'Sub-chefe Eco de Henry (001) dissipado! O Sótão Creel foi purificado!',
           'success'
         );
       } else if (e.kind === 'vecna') {
@@ -2573,6 +3018,35 @@ export class StrangerThingsEngine {
         this.callbacks.onSoundCue?.('victory');
         this.finishRun('victory');
       }
+
+      // Survival Mode — Ondas da Fenda wave progression
+      if (this.survivalActive) {
+        this.survivalScore += e.xpReward * 15;
+        const alive = this.enemies.filter((en) => en.state !== 'ko').length;
+        if (alive === 0) {
+          const clearedWave = this.survivalWave;
+          this.save.survivalBestWave = Math.max(this.save.survivalBestWave || 0, clearedWave);
+          this.save.survivalBestScore = Math.max(this.save.survivalBestScore || 0, this.survivalScore);
+          this.player.hp = Math.min(this.player.maxHp, this.player.hp + Math.round(this.player.maxHp * 0.35));
+          this.player.energy = Math.min(
+            this.player.maxEnergy,
+            this.player.energy + Math.round(this.player.maxEnergy * 0.45)
+          );
+          if (clearedWave % 2 === 0) {
+            this.save.inventory = addItemToInventory(this.save.inventory, 'dimension_shard', 1);
+          }
+          this.grantPartyXp(85 + clearedWave * 30);
+          this.survivalWave = clearedWave + 1;
+          this.persistAutoSave();
+          synthAudio.playSfx('puzzle_ok');
+          this.callbacks.onNotice(
+            `Onda ${clearedWave} concluída! Preparando Onda ${this.survivalWave} (+35% HP restaurado).`,
+            'success'
+          );
+          this.spawnSurvivalWave(this.survivalWave);
+        }
+      }
+
       this.emitHud();
     }
   }
@@ -2869,9 +3343,20 @@ export class StrangerThingsEngine {
       shieldActive: p.shieldTimer > 0,
       speedBuffActive: p.buffSpeedTimer > 0,
       score: this.save.stats.score,
+      difficulty: this.save.difficulty || 'normal',
+      ngPlusCycle: this.save.ngPlusCycle || 0,
+      survival: this.survivalActive
+        ? {
+            active: true,
+            wave: this.survivalWave,
+            enemiesRemaining: this.enemies.filter((e) => e.state !== 'ko').length,
+            score: this.survivalScore,
+          }
+        : null,
       rpgBadges: {
         readySideQuests: rpgNotifications.readySideQuests,
         readyInvestigations: rpgNotifications.readyInvestigations,
+        readyContracts: rpgNotifications.readyContracts,
       },
       minimap: {
         width: this.map.width,
@@ -2965,16 +3450,50 @@ export class StrangerThingsEngine {
       }
     }
 
-    // 2. Render 1986 Neon Landmark Signs in Hawkins (viewport-culled)
+    // 2. Render 1986 Neon Landmark Signs in Hawkins & Interiors (viewport-culled)
     if (this.map.id === 'hawkins') {
       if (isWithinCameraViewport(7.5 * ts, 7.18 * ts, ox, oy, this.viewW, this.viewH, 120)) {
-        this.renderNeonSign(ctx, 7.5 * ts, 7.18 * ts, 'FAMILY VIDEO', '#38bdf8', '#0ea5e9');
+        this.renderNeonSign(ctx, 7.5 * ts, 7.18 * ts, 'DELEGACIA', '#38bdf8', '#0ea5e9');
       }
       if (isWithinCameraViewport(26.5 * ts, 7.18 * ts, ox, oy, this.viewW, this.viewH, 120)) {
         this.renderNeonSign(ctx, 26.5 * ts, 7.18 * ts, 'PALACE ARCADE', '#f472b6', '#ec4899');
       }
-      if (isWithinCameraViewport(7 * ts, 21.18 * ts, ox, oy, this.viewW, this.viewH, 120)) {
-        this.renderNeonSign(ctx, 7 * ts, 21.18 * ts, 'HAWKINS POST', '#fbbf24', '#f59e0b');
+      if (isWithinCameraViewport(7.5 * ts, 17.5 * ts, ox, oy, this.viewW, this.viewH, 120)) {
+        this.renderNeonSign(ctx, 7.5 * ts, 17.5 * ts, 'BIBLIOTECA', '#34d399', '#10b981');
+      }
+      if (isWithinCameraViewport(26.5 * ts, 17.5 * ts, ox, oy, this.viewW, this.viewH, 120)) {
+        this.renderNeonSign(ctx, 26.5 * ts, 17.5 * ts, 'STARCOURT', '#f472b6', '#ec4899');
+      }
+    } else if (this.map.id === 'starcourt_mall') {
+      if (isWithinCameraViewport(6 * ts, 6.6 * ts, ox, oy, this.viewW, this.viewH, 140)) {
+        this.renderNeonSign(ctx, 6 * ts, 6.6 * ts, 'SCOOPS AHOY', '#38bdf8', '#0284c7');
+      }
+      if (isWithinCameraViewport(17 * ts, 2.6 * ts, ox, oy, this.viewW, this.viewH, 140)) {
+        this.renderNeonSign(ctx, 17 * ts, 2.6 * ts, 'STARCOURT MALL', '#f472b6', '#ec4899');
+      }
+    } else if (this.map.id === 'arcade_interior') {
+      if (isWithinCameraViewport(17 * ts, 2.5 * ts, ox, oy, this.viewW, this.viewH, 140)) {
+        this.renderNeonSign(ctx, 17 * ts, 2.5 * ts, 'PALACE ARCADE', '#ec4899', '#a855f7');
+      }
+    } else if (this.map.id === 'police_station') {
+      if (isWithinCameraViewport(17 * ts, 2.5 * ts, ox, oy, this.viewW, this.viewH, 140)) {
+        this.renderNeonSign(ctx, 17 * ts, 2.5 * ts, 'HAWKINS P.D.', '#93c5fd', '#2563eb');
+      }
+    } else if (this.map.id === 'hawkins_library') {
+      if (isWithinCameraViewport(17 * ts, 2.5 * ts, ox, oy, this.viewW, this.viewH, 140)) {
+        this.renderNeonSign(ctx, 17 * ts, 2.5 * ts, 'ARQUIVOS 1959', '#6ee7b7', '#059669');
+      }
+    } else if (this.map.id === 'russian_bunker') {
+      if (isWithinCameraViewport(17 * ts, 2.5 * ts, ox, oy, this.viewW, this.viewH, 140)) {
+        this.renderNeonSign(ctx, 17 * ts, 2.5 * ts, 'SETOR B — REATOR', '#fca5a5', '#dc2626');
+      }
+    } else if (this.map.id === 'upside_down_town') {
+      if (isWithinCameraViewport(17 * ts, 2.5 * ts, ox, oy, this.viewW, this.viewH, 140)) {
+        this.renderNeonSign(ctx, 17 * ts, 2.5 * ts, 'HAWKINS · 1983', '#f0abfc', '#a21caf');
+      }
+    } else if (this.map.id === 'dimension_x') {
+      if (isWithinCameraViewport(17 * ts, 2.5 * ts, ox, oy, this.viewW, this.viewH, 140)) {
+        this.renderNeonSign(ctx, 17 * ts, 2.5 * ts, 'DIMENSÃO X', '#fdba74', '#ea580c');
       }
     }
 
@@ -3011,6 +3530,7 @@ export class StrangerThingsEngine {
         (item.kind === 'document' && !!item.documentId && this.save.collectedDocuments.includes(item.documentId)) ||
         (item.kind === 'puzzle' && !!item.puzzleId && this.save.solvedPuzzles.includes(item.puzzleId)) ||
         (item.kind === 'anchor' && !!item.flagToSet && !!this.save.flags[item.flagToSet]) ||
+        (item.kind === 'dynamic_rift' && (this.save.clearedRifts || []).includes(item.id)) ||
         ((item.kind === 'npc' || item.kind === 'lore_prop') && !!dlgFlag && !!this.save.flags[dlgFlag]);
       drawList.push({
         y: item.y,
@@ -3529,7 +4049,9 @@ export class StrangerThingsEngine {
       qPreset.enableWeatherStreaks &&
       (this.map.biome === 'hawkins' ||
         this.map.biome === 'forest' ||
-        this.map.biome === 'cemetery')
+        this.map.biome === 'cemetery' ||
+        this.map.biome === 'mirkwood_depths' ||
+        this.map.biome === 'lovers_lake_rift')
     ) {
       this.ctx.strokeStyle = 'rgba(186, 230, 253, 0.15)';
       this.ctx.lineWidth = 1;

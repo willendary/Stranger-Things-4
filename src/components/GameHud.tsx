@@ -30,6 +30,7 @@ interface GameHudProps {
   onSpecial: () => void;
   onInteract: () => void;
   onQuickHeal: () => void;
+  onStopSurvival?: () => void;
 }
 
 export const GameHud: React.FC<GameHudProps> = ({
@@ -48,6 +49,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onSpecial,
   onInteract,
   onQuickHeal,
+  onStopSurvival,
 }) => {
   const charDef = CHARACTERS[hud.characterId];
   const hpPct = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
@@ -163,11 +165,18 @@ export const GameHud: React.FC<GameHudProps> = ({
 
           <div className="w-[92px] sm:w-[164px]">
             <div className="flex items-baseline justify-between gap-1 text-xs leading-none mb-1.5">
-              <span className="font-semibold text-[#f5efe8] truncate max-w-[60px] sm:max-w-[105px]">
+              <span className="font-semibold text-[#f5efe8] truncate max-w-[60px] sm:max-w-[95px]">
                 {charDef.name.split(' ')[0]}
               </span>
-              <span className="font-mono-num text-[10px] sm:text-[11px] text-[#e8b4bc]">
+              <span className="font-mono-num text-[10px] sm:text-[11px] text-[#e8b4bc] shrink-0">
                 Nv.{hud.level}
+                {(hud.ngPlusCycle || 0) > 0
+                  ? ` · NG+${hud.ngPlusCycle}`
+                  : hud.difficulty === 'pesadelo'
+                  ? ' · Pes.'
+                  : hud.difficulty === 'historia'
+                  ? ' · Hist.'
+                  : ''}
               </span>
             </div>
 
@@ -231,9 +240,34 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
         </div>
 
-        {/* TOP-CENTER: Active Boss Bar OR Current Map & Campaign Objective */}
+        {/* TOP-CENTER: Survival Wave OR Active Boss Bar OR Current Map & Objective */}
         <div className="hidden md:flex flex-col items-center max-w-md px-3">
-          {hud.activeBoss ? (
+          {hud.survival?.active ? (
+            <div
+              data-testid="survival-hud"
+              className="pointer-events-auto flex items-center gap-3 rounded-md border border-[#dc2626] px-3.5 py-2 shadow-lg shadow-black/80"
+              style={{ backgroundColor: 'rgba(24, 7, 13, 0.92)' }}
+            >
+              <div>
+                <div className="font-display text-xs font-bold text-[#ffe4e6] tracking-wide">
+                  Ondas da Fenda · Onda {hud.survival.wave}
+                </div>
+                <div className="font-mono-num text-[11px] text-[#fde68a]">
+                  Inimigos: {hud.survival.enemiesRemaining} · Pontos: {hud.survival.score}
+                </div>
+              </div>
+              {onStopSurvival && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={blurAndCall(onStopSurvival)}
+                  className="min-h-[34px] px-2.5 rounded border border-[#7f1d1d] bg-[#2a0c16] hover:bg-[#3f1221] text-[11px] font-semibold text-[#fecdd3]"
+                >
+                  Encerrar
+                </button>
+              )}
+            </div>
+          ) : hud.activeBoss ? (
             <div
               className={`w-[340px] rounded-md border px-3.5 py-2 shadow-lg shadow-black/80 ${
                 hud.activeBoss.shielded ? 'border-[#a855f7]' : 'border-[#9f1239]'
@@ -334,7 +368,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6z" />
                 <path d="M9 4v14M15 6v14" />
               </svg>
-              {(hud.rpgBadges?.readySideQuests || 0) > 0 && (
+              {((hud.rpgBadges?.readySideQuests || 0) + (hud.rpgBadges?.readyContracts || 0)) > 0 && (
                 <span
                   className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-[#fbbf24] ring-2 ring-[#0b0910]"
                   aria-hidden="true"
@@ -458,9 +492,28 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       </div>
 
-      {/* Mobile compact objective/boss bar right under top row */}
+      {/* Mobile compact survival / objective / boss bar right under top row */}
       <div className="md:hidden mt-1 flex justify-center">
-        {hud.activeBoss ? (
+        {hud.survival?.active ? (
+          <div
+            className="pointer-events-auto flex items-center gap-2 rounded border border-[#dc2626] px-2.5 py-1 text-[11px] text-[#ffe4e6] max-w-[92vw]"
+            style={{ backgroundColor: 'rgba(24, 7, 13, 0.92)' }}
+          >
+            <span className="font-mono-num font-bold">
+              Onda {hud.survival.wave} · Inim: {hud.survival.enemiesRemaining} · {hud.survival.score}pts
+            </span>
+            {onStopSurvival && (
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={blurAndCall(onStopSurvival)}
+                className="px-2 py-0.5 rounded bg-[#7f1d1d] text-[10px] font-semibold text-white"
+              >
+                Sair
+              </button>
+            )}
+          </div>
+        ) : hud.activeBoss ? (
           <div
             className={`w-full max-w-[300px] rounded border px-2.5 py-1 ${
               hud.activeBoss.shielded ? 'border-[#a855f7]' : 'border-[#9f1239]'

@@ -94,7 +94,7 @@ interface CharacterPalette {
 }
 
 export const CHARACTER_PALETTES: Record<
-  CharacterId | 'robin' | 'eddie' | 'joyce' | 'hopper' | 'vecna' | 'owens',
+  CharacterId | 'robin' | 'eddie' | 'joyce' | 'hopper' | 'vecna' | 'owens' | 'murray' | 'erica',
   CharacterPalette
 > = {
   eleven: {
@@ -295,6 +295,38 @@ export const CHARACTER_PALETTES: Record<
     accent: '#38bdf8',
     eye: '#1c2430',
   },
+  murray: {
+    hair: '#4a3525',
+    hairHi: '#785a42',
+    hairSh: '#241810',
+    skin: '#e8ba9b',
+    skinHi: '#fad7bf',
+    skinSh: '#b88263',
+    jacket: '#6b5b3e',
+    jacketHi: '#8f7b55',
+    jacketSh: '#3d3322',
+    shirt: '#cbd5e1',
+    pants: '#2f2b26',
+    pantsSh: '#171512',
+    accent: '#f59e0b',
+    eye: '#261c14',
+  },
+  erica: {
+    hair: '#1a1110',
+    hairHi: '#3d2a27',
+    hairSh: '#0a0606',
+    skin: '#75442b',
+    skinHi: '#9e6243',
+    skinSh: '#4a2817',
+    jacket: '#db2777',
+    jacketHi: '#f472b6',
+    jacketSh: '#831843',
+    shirt: '#fef08a',
+    pants: '#1d4ed8',
+    pantsSh: '#1e3a8a',
+    accent: '#38bdf8',
+    eye: '#18100d',
+  },
 };
 
 const PORTRAIT_CACHE = new Map<string, string>();
@@ -304,7 +336,17 @@ const TILE_CACHE = new Map<string, HTMLCanvasElement>();
 /* 1. PAINTERLY HD 128x128 ILLUSTRATED CHARACTER PORTRAITS                    */
 /* -------------------------------------------------------------------------- */
 export function getPortraitDataUrl(
-  id: CharacterId | 'robin' | 'eddie' | 'joyce' | 'hopper' | 'vecna' | 'owens' | 'narrator'
+  id:
+    | CharacterId
+    | 'robin'
+    | 'eddie'
+    | 'joyce'
+    | 'hopper'
+    | 'vecna'
+    | 'owens'
+    | 'murray'
+    | 'erica'
+    | 'narrator'
 ): string {
   if (PORTRAIT_CACHE.has(id)) return PORTRAIT_CACHE.get(id)!;
 
@@ -620,6 +662,31 @@ export function getPortraitDataUrl(
       ctx.quadraticCurveTo(64, 69.5, 53, 66.5);
       ctx.fill();
     }
+    if (id === 'murray') {
+      // Iconic 1980s wire-frame glasses + beard
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(45, 48, 14, 10, 3);
+      ctx.roundRect(69, 48, 14, 10, 3);
+      ctx.moveTo(59, 53);
+      ctx.lineTo(69, 53);
+      ctx.stroke();
+      ctx.fillStyle = p.hairSh;
+      ctx.beginPath();
+      ctx.moveTo(49, 66);
+      ctx.quadraticCurveTo(64, 83, 79, 66);
+      ctx.quadraticCurveTo(64, 73, 49, 66);
+      ctx.fill();
+    }
+    if (id === 'erica') {
+      // Bright 1986 neon-cyan headband ribbon
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(64, 44, 24, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
+    }
 
     // Painterly layered hair or 1980s hat
     const hairGrad = ctx.createLinearGradient(36, 16, 92, 56);
@@ -756,7 +823,7 @@ export function getPortraitDataUrl(
 /* -------------------------------------------------------------------------- */
 export function drawCharacterSprite(
   ctx: CanvasRenderingContext2D,
-  id: CharacterId | 'robin' | 'eddie' | 'joyce' | 'hopper',
+  id: CharacterId | 'robin' | 'eddie' | 'joyce' | 'hopper' | 'owens' | 'murray' | 'erica',
   x: number,
   y: number,
   facing: Direction,
@@ -985,7 +1052,15 @@ export function drawEnemySprite(
 
   // Soft radial ground contact shadow
   const shadowRx =
-    kind === 'vecna' || kind === 'alpha_demogorgon' ? 30 : kind === 'demogorgon' ? 22 : 17;
+    kind === 'vecna' || kind === 'alpha_demogorgon'
+      ? 30
+      : kind === 'crimson_demogorgon'
+      ? 27
+      : kind === 'henry_echo'
+      ? 24
+      : kind === 'demogorgon'
+      ? 22
+      : 17;
   const shGrad = ctx.createRadialGradient(0, 15, 2, 0, 15, shadowRx);
   shGrad.addColorStop(0, 'rgba(5, 2, 8, 0.66)');
   shGrad.addColorStop(0.68, 'rgba(5, 2, 8, 0.28)');
@@ -1342,6 +1417,193 @@ export function drawEnemySprite(
     ctx.fillStyle = '#e0f2fe';
     ctx.fillRect(-6, -32 + hover, 4, 2.8);
     ctx.fillRect(2, -32 + hover, 4, 2.8);
+  } else if (kind === 'mist_hound') {
+    const leg = Math.sin(walkPhase * 1.2) * 5.5;
+    // Spectral mist trail behind hound
+    const mistGrad = ctx.createRadialGradient(8, -2 - bob, 2, 8, -2 - bob, 22);
+    mistGrad.addColorStop(0, 'rgba(56, 189, 248, 0.38)');
+    mistGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+    ctx.fillStyle = mistGrad;
+    ctx.beginPath();
+    ctx.arc(8, -2 - bob, 22, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = fill('#0c1e2e');
+    ctx.beginPath();
+    ctx.roundRect(5 - leg * 0.6, 2 - bob, 6.5, 13, 3);
+    ctx.roundRect(-11 + leg * 0.6, 2 - bob, 6, 13, 3);
+    ctx.fill();
+
+    const bodyGrad = ctx.createRadialGradient(-2, -6 - bob, 2, 1, -2 - bob, 19);
+    bodyGrad.addColorStop(0, fill('#38bdf8'));
+    bodyGrad.addColorStop(0.5, fill('#164e63'));
+    bodyGrad.addColorStop(1, fill('#082032'));
+    ctx.fillStyle = bodyGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, -3 - bob, 17, 10, -0.06, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Glowing cyan eyes & jagged snout
+    ctx.fillStyle = '#e0f2fe';
+    ctx.beginPath();
+    ctx.arc(-11, -5 - bob, 2.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#bae6fd';
+    ctx.fillRect(-17, -2 - bob, 5, 2.4);
+  } else if (kind === 'bunker_sentry') {
+    // 1985 armored steel bunker turret drone with laser eye
+    const hover = Math.sin(time * 5) * 2.2;
+    ctx.fillStyle = fill('#1e293b');
+    ctx.beginPath();
+    ctx.roundRect(-14, -18 + hover, 28, 28, 6);
+    ctx.fill();
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Yellow-black hazard stripe band
+    ctx.fillStyle = fill('#eab308');
+    ctx.fillRect(-12, 2 + hover, 24, 4);
+    ctx.fillStyle = '#0f172a';
+    for (let sx = -10; sx <= 8; sx += 6) {
+      ctx.fillRect(sx, 2 + hover, 3, 4);
+    }
+
+    // Scanning crimson laser optic
+    const eyeX = Math.sin(time * 3.5) * 4;
+    const eyeGlow = ctx.createRadialGradient(eyeX, -6 + hover, 1, eyeX, -6 + hover, 10);
+    eyeGlow.addColorStop(0, 'rgba(239, 68, 68, 0.95)');
+    eyeGlow.addColorStop(1, 'rgba(239, 68, 68, 0)');
+    ctx.fillStyle = eyeGlow;
+    ctx.beginPath();
+    ctx.arc(eyeX, -6 + hover, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fee2e2';
+    ctx.beginPath();
+    ctx.arc(eyeX, -6 + hover, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'spore_spider') {
+    // 8 articulated arachnid legs
+    ctx.strokeStyle = fill('#3b0764');
+    ctx.lineWidth = 2.8;
+    ctx.lineCap = 'round';
+    for (let side of [-1, 1]) {
+      for (let i = 0; i < 4; i++) {
+        const legWave = Math.sin(walkPhase * 1.4 + i * 1.2) * 3.5;
+        const startY = -6 + i * 4;
+        ctx.beginPath();
+        ctx.moveTo(side * 7, startY - bob * 0.5);
+        ctx.lineTo(side * 17, startY - 6 + legWave);
+        ctx.lineTo(side * 22, startY + 5 + legWave);
+        ctx.stroke();
+      }
+    }
+    // Pulsing toxic violet spore abdomen
+    const abdGrad = ctx.createRadialGradient(0, -10 - bob, 2, 0, -6 - bob, 14);
+    abdGrad.addColorStop(0, fill('#e879f9'));
+    abdGrad.addColorStop(0.55, fill('#7e22ce'));
+    abdGrad.addColorStop(1, fill('#2e1065'));
+    ctx.fillStyle = abdGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, -7 - bob, 11.5, 12.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // 4 glowing spider eyes
+    ctx.fillStyle = '#f0abfc';
+    for (const ex of [-5, -2, 2, 5]) {
+      ctx.beginPath();
+      ctx.arc(ex, 2 - bob, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (kind === 'crimson_demogorgon') {
+    const scale = 1.32;
+    ctx.scale(scale, scale);
+    const leg = Math.sin(walkPhase) * 5;
+    const bloom = state === 'windup' || state === 'attack' ? 1.32 : 1.04;
+
+    ctx.fillStyle = fill('#3b0a16');
+    ctx.beginPath();
+    ctx.roundRect(-10 + leg * 0.4, 0 - bob, 7, 16, 3);
+    ctx.roundRect(3 - leg * 0.4, 0 - bob, 7, 16, 3);
+    ctx.fill();
+
+    const tGrad = ctx.createRadialGradient(-2, -12 - bob, 2, 0, -9 - bob, 15);
+    tGrad.addColorStop(0, fill('#ef4444'));
+    tGrad.addColorStop(0.55, fill('#991b1b'));
+    tGrad.addColorStop(1, fill('#3b0a12'));
+    ctx.fillStyle = tGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, -9 - bob, 13, 13.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Molten orange chest plates
+    ctx.fillStyle = fill('#fb923c');
+    for (let r = 0; r < 3; r++) {
+      ctx.beginPath();
+      ctx.roundRect(-8 + r * 0.7, -15 + r * 4.5 - bob, 16 - r * 1.4, 2.2, 1);
+      ctx.fill();
+    }
+
+    // 6-petal molten crimson flower head
+    const headY = -26 - bob;
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 - Math.PI / 2;
+      const px = Math.cos(a) * 11 * bloom;
+      const py = headY + Math.sin(a) * 11 * bloom;
+      ctx.fillStyle = fill('#7f1d1d');
+      ctx.beginPath();
+      ctx.ellipse(px, py, 8, 5.2, a, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = fill('#f97316');
+      ctx.beginPath();
+      ctx.ellipse(px * 0.85, headY + Math.sin(a) * 9.2 * bloom, 5.2, 3, a, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#140308';
+    ctx.beginPath();
+    ctx.arc(0, headY, 6.2 * bloom, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = bossPhase >= 2 ? 'rgba(251, 146, 60, 0.9)' : 'rgba(239, 68, 68, 0.65)';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(0, -10 - bob, 27 + Math.sin(time * 7) * 3, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (kind === 'henry_echo') {
+    const hover = Math.sin(time * 3.4) * 4 - 4;
+    // Inverted clock halo & shattered psychic rose shards
+    ctx.strokeStyle = bossPhase >= 2 ? 'rgba(251, 113, 133, 0.9)' : 'rgba(192, 38, 211, 0.65)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, -14 + hover, 30 + Math.sin(time * 5) * 2.5, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Floating psychic cloak silhouette
+    const hTorso = ctx.createLinearGradient(-13, -20 + hover, 13, 10 + hover);
+    hTorso.addColorStop(0, fill('#581c87'));
+    hTorso.addColorStop(0.5, fill('#3b0764'));
+    hTorso.addColorStop(1, fill('#1c0826'));
+    ctx.fillStyle = hTorso;
+    ctx.beginPath();
+    ctx.roundRect(-13, -20 + hover, 26, 28, 6);
+    ctx.fill();
+
+    // Crimson psychic veins & glowing hands
+    ctx.strokeStyle = '#f43f5e';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-9, -15 + hover);
+    ctx.lineTo(0, -6 + hover);
+    ctx.lineTo(9, -15 + hover);
+    ctx.stroke();
+
+    // Pale psychic head with incandescent eyes
+    ctx.fillStyle = fill('#e9d5ff');
+    ctx.beginPath();
+    ctx.ellipse(0, -29 + hover, 9.5, 10.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fb7185';
+    ctx.fillRect(-5.2, -30 + hover, 3.6, 2.6);
+    ctx.fillRect(1.6, -30 + hover, 3.6, 2.6);
   }
 
   if (flash && state === 'windup') {
@@ -1491,12 +1753,12 @@ export function getBiomeTileCanvas(
           ctx.arc(lx + 8, 31, 1.2, 0, Math.PI * 2);
           ctx.fill();
         }
-      } else if (biome === 'lab') {
-        // Brushed Hawkins Lab steel plating + recessed glowing cyan viewport
+      } else if (biome === 'lab' || biome === 'russian_bunker') {
+        // Brushed Hawkins Lab / Russian Bunker steel plating + recessed viewport
         const stGrad = ctx.createLinearGradient(0, 14, 0, 42);
-        stGrad.addColorStop(0, '#516a82');
-        stGrad.addColorStop(0.5, '#3b5066');
-        stGrad.addColorStop(1, '#263547');
+        stGrad.addColorStop(0, biome === 'russian_bunker' ? '#495a6e' : '#516a82');
+        stGrad.addColorStop(0.5, biome === 'russian_bunker' ? '#324154' : '#3b5066');
+        stGrad.addColorStop(1, '#202d3d');
         ctx.fillStyle = stGrad;
         ctx.fillRect(0, 14, size, 28);
         ctx.strokeStyle = 'rgba(15, 23, 42, 0.5)';
@@ -1505,7 +1767,8 @@ export function getBiomeTileCanvas(
         ctx.strokeRect(26, 16, 20, 22);
         // Hazard baseboard stripe
         for (let hx = 0; hx < size; hx += 8) {
-          ctx.fillStyle = (hx / 8) % 2 === 0 ? '#d9a406' : '#18181b';
+          ctx.fillStyle =
+            (hx / 8) % 2 === 0 ? (biome === 'russian_bunker' ? '#dc2626' : '#d9a406') : '#18181b';
           ctx.fillRect(hx, 40, 8, 4);
         }
         if (v === 0 || v === 2) {
@@ -1514,15 +1777,15 @@ export function getBiomeTileCanvas(
           ctx.roundRect(7, 19, 34, 15, 2.5);
           ctx.fill();
           const glGrad = ctx.createLinearGradient(9, 21, 39, 32);
-          glGrad.addColorStop(0, '#bae6fd');
-          glGrad.addColorStop(0.45, '#0ea5e9');
-          glGrad.addColorStop(1, '#0c4a6e');
+          glGrad.addColorStop(0, biome === 'russian_bunker' ? '#fecaca' : '#bae6fd');
+          glGrad.addColorStop(0.45, biome === 'russian_bunker' ? '#ef4444' : '#0ea5e9');
+          glGrad.addColorStop(1, biome === 'russian_bunker' ? '#7f1d1d' : '#0c4a6e');
           ctx.fillStyle = glGrad;
           ctx.beginPath();
           ctx.roundRect(9, 21, 30, 11, 1.5);
           ctx.fill();
         }
-      } else if (biome === 'creel_house') {
+      } else if (biome === 'creel_house' || biome === 'creel_attic') {
         // Victorian mahogany wainscoting + gothic glowing crimson window
         ctx.fillStyle = '#331721';
         ctx.fillRect(0, 31, size, 12);
@@ -1860,7 +2123,11 @@ export function drawBakedSceneryProp(
     | 'vine_cluster'
     | 'school_desk'
     | 'hawkins_bench'
-    | 'rift_crack',
+    | 'rift_crack'
+    | 'arcade_cabinet'
+    | 'library_shelf'
+    | 'police_desk'
+    | 'mall_counter',
   x: number,
   y: number,
   color = '#7f1d1d'
@@ -2244,6 +2511,115 @@ export function drawBakedSceneryProp(
     ctx.strokeStyle = '#fb7185';
     ctx.lineWidth = 2;
     ctx.stroke();
+  } else if (kind === 'arcade_cabinet') {
+    ctx.fillStyle = 'rgba(0,0,0,0.58)';
+    ctx.beginPath();
+    ctx.roundRect(-16, -2, 34, 20, 4);
+    ctx.fill();
+    const cabGrad = ctx.createLinearGradient(-15, -24, 15, 14);
+    cabGrad.addColorStop(0, '#312e81');
+    cabGrad.addColorStop(1, '#111827');
+    ctx.fillStyle = cabGrad;
+    ctx.beginPath();
+    ctx.roundRect(-15, -24, 30, 38, 4);
+    ctx.fill();
+    ctx.strokeStyle = '#090714';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    // Glowing 1986 neon marquee header
+    ctx.fillStyle = color;
+    ctx.fillRect(-12, -21, 24, 5);
+    // Illuminated CRT screen
+    const crt = ctx.createLinearGradient(-11, -13, 11, 2);
+    crt.addColorStop(0, '#38bdf8');
+    crt.addColorStop(0.5, color);
+    crt.addColorStop(1, '#1e1b4b');
+    ctx.fillStyle = crt;
+    ctx.beginPath();
+    ctx.roundRect(-11, -13, 22, 14, 2);
+    ctx.fill();
+    // Control deck with joystick & red buttons
+    ctx.fillStyle = '#1f2937';
+    ctx.fillRect(-12, 3, 24, 7);
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath();
+    ctx.arc(-6, 6.5, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.arc(3, 6.5, 1.8, 0, Math.PI * 2);
+    ctx.arc(8, 6.5, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'library_shelf') {
+    ctx.fillStyle = 'rgba(0,0,0,0.52)';
+    ctx.beginPath();
+    ctx.roundRect(-24, -4, 50, 22, 4);
+    ctx.fill();
+    const wood = ctx.createLinearGradient(-24, -18, 24, 14);
+    wood.addColorStop(0, '#6e452b');
+    wood.addColorStop(1, '#3b2214');
+    ctx.fillStyle = wood;
+    ctx.beginPath();
+    ctx.roundRect(-24, -18, 48, 30, 3);
+    ctx.fill();
+    ctx.strokeStyle = '#1a0e08';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    // Colorful vintage hardcovers in 2 rows
+    const bookColors = ['#b91c1c', '#1d4ed8', '#15803d', '#b45309', '#6d28d9', '#0f766e'];
+    for (let row = 0; row < 2; row++) {
+      const by = -14 + row * 12;
+      ctx.fillStyle = '#1f120b';
+      ctx.fillRect(-21, by, 42, 9);
+      for (let b = 0; b < 8; b++) {
+        ctx.fillStyle = bookColors[(b + row * 3) % bookColors.length];
+        ctx.fillRect(-20 + b * 5, by + 1, 4, 7);
+      }
+    }
+  } else if (kind === 'police_desk') {
+    ctx.fillStyle = 'rgba(0,0,0,0.54)';
+    ctx.beginPath();
+    ctx.roundRect(-22, -6, 46, 26, 4);
+    ctx.fill();
+    const desk = ctx.createLinearGradient(-22, -13, 22, 13);
+    desk.addColorStop(0, '#64748b');
+    desk.addColorStop(1, '#334155');
+    ctx.fillStyle = desk;
+    ctx.beginPath();
+    ctx.roundRect(-22, -13, 44, 24, 3);
+    ctx.fill();
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    // Case folders & warm brass desk lamp
+    ctx.fillStyle = '#fde68a';
+    ctx.fillRect(-15, -8, 13, 9);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(-13, -6, 9, 5);
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath();
+    ctx.arc(12, -5, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'mall_counter') {
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.beginPath();
+    ctx.roundRect(-26, -6, 54, 24, 4);
+    ctx.fill();
+    // Nautical Scoops Ahoy blue/white striped counter
+    for (let sx = -26; sx < 26; sx += 8) {
+      ctx.fillStyle = Math.floor((sx + 26) / 8) % 2 === 0 ? '#0284c7' : '#f1f5f9';
+      ctx.fillRect(sx, -11, 8, 22);
+    }
+    ctx.strokeStyle = '#0c4a6e';
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(-26, -11, 52, 22);
+    // Pastel ice cream tubs along top glass
+    ctx.fillStyle = '#f472b6';
+    ctx.fillRect(-18, -7, 10, 6);
+    ctx.fillStyle = '#fde047';
+    ctx.fillRect(-5, -7, 10, 6);
+    ctx.fillStyle = '#6ee7b7';
+    ctx.fillRect(8, -7, 10, 6);
   }
 
   ctx.restore();
@@ -2263,7 +2639,15 @@ export function drawInteractableProp(
   ctx.save();
   ctx.translate(x, y);
 
-  if (spriteId === 'robin' || spriteId === 'eddie' || spriteId === 'joyce' || spriteId === 'hopper') {
+  if (
+    spriteId === 'robin' ||
+    spriteId === 'eddie' ||
+    spriteId === 'joyce' ||
+    spriteId === 'hopper' ||
+    spriteId === 'owens' ||
+    spriteId === 'murray' ||
+    spriteId === 'erica'
+  ) {
     drawCharacterSprite(ctx, spriteId, 0, 0, 'down', Math.sin(time * 2) * 0.25, false, false);
     if (!isCompleted) {
       const bob = Math.sin(time * 4) * 3;
@@ -2447,6 +2831,55 @@ export function drawInteractableProp(
     ctx.fill();
     ctx.fillStyle = '#fff1f2';
     ctx.fillRect(-2, -16 + bob, 4, 12);
+  } else if (spriteId === 'christmas_wall') {
+    // Iconic Byers living-room floral wallpaper board with blinking multicolored Christmas bulbs
+    const wGrad = ctx.createLinearGradient(-26, -34, 26, 8);
+    wGrad.addColorStop(0, '#d6b98c');
+    wGrad.addColorStop(1, '#9c7c52');
+    ctx.fillStyle = wGrad;
+    ctx.beginPath();
+    ctx.roundRect(-26, -34, 52, 42, 4);
+    ctx.fill();
+    ctx.strokeStyle = '#3b2416';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Draped black wire across the wall
+    ctx.strokeStyle = '#111827';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-22, -24);
+    ctx.quadraticCurveTo(0, -17, 22, -24);
+    ctx.moveTo(-22, -10);
+    ctx.quadraticCurveTo(0, -3, 22, -10);
+    ctx.stroke();
+
+    const bulbs = [
+      { bx: -16, by: -21, c: '#ef4444' },
+      { bx: -6, by: -19, c: '#3b82f6' },
+      { bx: 6, by: -19, c: '#facc15' },
+      { bx: 16, by: -21, c: '#22c55e' },
+      { bx: -12, by: -7, c: '#ec4899' },
+      { bx: 0, by: -5, c: '#f59e0b' },
+      { bx: 12, by: -7, c: '#38bdf8' },
+    ];
+    for (let i = 0; i < bulbs.length; i++) {
+      const b = bulbs[i];
+      const lit = isCompleted || Math.sin(time * 5 + i * 1.3) > -0.15;
+      if (lit) {
+        const g = ctx.createRadialGradient(b.bx, b.by, 1, b.bx, b.by, 9);
+        g.addColorStop(0, `${b.c}cc`);
+        g.addColorStop(1, `${b.c}00`);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(b.bx, b.by, 9, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = lit ? b.c : '#374151';
+      ctx.beginPath();
+      ctx.arc(b.bx, b.by, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   ctx.restore();

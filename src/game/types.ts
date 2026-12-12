@@ -12,9 +12,23 @@ export type MapId =
   | 'creel_house'
   | 'lab'
   | 'underground'
-  | 'upside_down';
+  | 'upside_down'
+  | 'starcourt_mall'
+  | 'police_station'
+  | 'byers_house'
+  | 'hawkins_library'
+  | 'arcade_interior'
+  | 'mirkwood_depths'
+  | 'russian_bunker'
+  | 'creel_attic'
+  | 'lovers_lake_rift'
+  | 'upside_down_town'
+  | 'dimension_x'
+  | 'mind_lair';
 
 export type Direction = 'down' | 'up' | 'left' | 'right';
+
+export type GameDifficulty = 'historia' | 'normal' | 'pesadelo';
 
 export type EnemyKind =
   | 'demodog'
@@ -23,9 +37,21 @@ export type EnemyKind =
   | 'mind_vine'
   | 'demogorgon'
   | 'alpha_demogorgon'
-  | 'vecna';
+  | 'vecna'
+  | 'mist_hound'
+  | 'bunker_sentry'
+  | 'spore_spider'
+  | 'crimson_demogorgon'
+  | 'henry_echo';
 
-export type PuzzleId = 'school_lock' | 'creel_clock' | 'lab_terminal';
+export type PuzzleId =
+  | 'school_lock'
+  | 'creel_clock'
+  | 'lab_terminal'
+  | 'byers_lights'
+  | 'arcade_cipher'
+  | 'bunker_reactor'
+  | 'creel_attic_chimes';
 
 export type ItemRarity = 'common' | 'rare' | 'epic' | 'legendary';
 
@@ -150,7 +176,17 @@ export interface QuestDefinition {
 
 export interface DialogueLine {
   speaker: string;
-  portraitId: CharacterId | 'joyce' | 'hopper' | 'eddie' | 'robin' | 'vecna' | 'owens' | 'narrator';
+  portraitId:
+    | CharacterId
+    | 'joyce'
+    | 'hopper'
+    | 'eddie'
+    | 'robin'
+    | 'vecna'
+    | 'owens'
+    | 'murray'
+    | 'erica'
+    | 'narrator';
   text: string;
 }
 
@@ -194,7 +230,7 @@ export interface MapPortal {
 
 export interface MapInteractable {
   id: string;
-  kind: 'npc' | 'chest' | 'document' | 'puzzle' | 'checkpoint' | 'anchor' | 'lore_prop';
+  kind: 'npc' | 'chest' | 'document' | 'puzzle' | 'checkpoint' | 'anchor' | 'lore_prop' | 'dynamic_rift';
   x: number;
   y: number;
   label: string;
@@ -231,7 +267,7 @@ export interface GameMapDefinition {
   id: MapId;
   name: string;
   subtitle: string;
-  biome: 'hawkins' | 'school' | 'forest' | 'cemetery' | 'creel_house' | 'lab' | 'underground' | 'upside_down';
+  biome: MapId;
   width: number;
   height: number;
   tileSize: number;
@@ -413,6 +449,12 @@ export interface SaveGameData {
   solvedInvestigations?: string[];
   enemyKillsByKind?: Partial<Record<EnemyKind, number>>;
   craftedCount?: number;
+  difficulty?: GameDifficulty;
+  ngPlusCycle?: number;
+  huntingContractsClaimed?: string[];
+  clearedRifts?: string[];
+  survivalBestWave?: number;
+  survivalBestScore?: number;
   stats: {
     enemiesDefeated: number;
     elapsedSeconds: number;

@@ -61,7 +61,7 @@ function roundTripSave(save: SaveGameData, storage: Storage): SaveGameData {
   return reimported;
 }
 
-test('Fase 11 QA Integration: full 7-chapter campaign traversal across all 8 maps with save round-trips, puzzles, party switches, bosses, and clean reset', () => {
+test('Fase 11 + v2.0.0 QA Integration: full 7-chapter campaign traversal across all 20 maps with save round-trips, 7 puzzles, party switches, bosses, and clean reset', () => {
   const storage = createMemoryStorage();
   let save = createNewSaveData('eleven');
   const discoveredMaps = new Set<MapId>(['hawkins']);
@@ -129,6 +129,28 @@ test('Fase 11 QA Integration: full 7-chapter campaign traversal across all 8 map
     save.characterProgress[save.activeCharacter] = unlocked.next;
   }
 
+  // Explore Etapa 3 Hawkins landmarks (Palace Arcade, Starcourt Mall, Police Station, Byers House, Library)
+  save.currentMap = 'arcade_interior';
+  discoveredMaps.add('arcade_interior');
+  assert.equal(validatePuzzleAnswer('arcade_cipher', ['UP', 'RIGHT', 'DOWN', 'LEFT']), true);
+  assert.equal(validatePuzzleAnswer('arcade_cipher', ['LEFT', 'DOWN', 'RIGHT', 'UP']), false);
+  save.solvedPuzzles.push('arcade_cipher');
+  save.flags.arcade_cipher_solved = true;
+
+  save.currentMap = 'starcourt_mall';
+  discoveredMaps.add('starcourt_mall');
+  save.currentMap = 'police_station';
+  discoveredMaps.add('police_station');
+  save.currentMap = 'hawkins_library';
+  discoveredMaps.add('hawkins_library');
+
+  save.currentMap = 'byers_house';
+  discoveredMaps.add('byers_house');
+  assert.equal(validatePuzzleAnswer('byers_lights', ['R', 'U', 'N']), true);
+  assert.equal(validatePuzzleAnswer('byers_lights', ['H', 'E', 'L']), false);
+  save.solvedPuzzles.push('byers_lights');
+  save.flags.byers_lights_solved = true;
+
   // Visit Forest + Creel House, solve creel_clock puzzle
   save.currentMap = 'forest';
   discoveredMaps.add('forest');
@@ -187,14 +209,39 @@ test('Fase 11 QA Integration: full 7-chapter campaign traversal across all 8 map
   assert.equal(save.chapter, 6);
   save = roundTripSave(save, storage);
 
-  // Chapter 7: Upside Down -> Defeat Vecna -> Campaign Victory
+  // Chapter 7 + Etapas 4 & 5 Regions & Endgame Maps
+  save.currentMap = 'mirkwood_depths';
+  discoveredMaps.add('mirkwood_depths');
+  save.currentMap = 'russian_bunker';
+  discoveredMaps.add('russian_bunker');
+  assert.equal(validatePuzzleAnswer('bunker_reactor', ['A', 'C', 'B', 'D']), true);
+  assert.equal(validatePuzzleAnswer('bunker_reactor', ['D', 'C', 'B', 'A']), false);
+  save.solvedPuzzles.push('bunker_reactor');
+  save.flags.bunker_reactor_solved = true;
+
+  save.currentMap = 'creel_attic';
+  discoveredMaps.add('creel_attic');
+  assert.equal(validatePuzzleAnswer('creel_attic_chimes', ['12', '9', '6', '3']), true);
+  assert.equal(validatePuzzleAnswer('creel_attic_chimes', ['3', '6', '9', '12']), false);
+  save.solvedPuzzles.push('creel_attic_chimes');
+  save.flags.creel_attic_chimes_solved = true;
+
+  save.currentMap = 'lovers_lake_rift';
+  discoveredMaps.add('lovers_lake_rift');
+  save.currentMap = 'upside_down_town';
+  discoveredMaps.add('upside_down_town');
+  save.currentMap = 'dimension_x';
+  discoveredMaps.add('dimension_x');
+  save.currentMap = 'mind_lair';
+  discoveredMaps.add('mind_lair');
+
   save.currentMap = 'upside_down';
   discoveredMaps.add('upside_down');
   save.discoveredMaps = Array.from(discoveredMaps);
   assert.equal(
     save.discoveredMaps.length,
     Object.keys(GAME_MAPS).length,
-    'All 8 maps must be discovered'
+    'All 20 maps must be discovered'
   );
 
   save.defeatedBosses.push('vecna');

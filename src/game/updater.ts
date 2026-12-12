@@ -124,7 +124,7 @@ export function getAppVersion(): string {
     typeof import.meta !== 'undefined' && import.meta.env?.VITE_APP_VERSION
       ? String(import.meta.env.VITE_APP_VERSION).trim()
       : '';
-  return sanitizeAppVersion(envVersion, '1.0.0');
+  return sanitizeAppVersion(envVersion, '2.0.0');
 }
 
 export function isSelfUpdaterEnabled(flagOverride?: string | boolean | null): boolean {

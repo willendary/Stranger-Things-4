@@ -13,16 +13,21 @@ import {
 import {
   canCraftRecipe,
   canUpgradeCharacterGear,
+  claimHuntingContract,
   claimSideQuestReward,
   computeEnemyMaterialDrop,
   computeInvestigationBonuses,
   countReadyRpgNotifications,
   CRAFTING_RECIPES,
   craftRecipe,
+  createNewGamePlusSave,
+  evaluateHuntingContracts,
   evaluateInvestigations,
   evaluateSideQuests,
+  getDifficultyMultipliers,
   getGearUpgradeBonuses,
   getInventoryItemQty,
+  HUNTING_CONTRACTS,
   INVESTIGATIONS,
   MAX_CHARACTER_LEVEL,
   MAX_GEAR_TIER,
@@ -106,7 +111,7 @@ test('crafting bench validates materials, consumes ingredients, and produces cat
 });
 
 test('all crafting recipes reference valid catalog outputs and ingredients', () => {
-  assert.ok(CRAFTING_RECIPES.length >= 8);
+  assert.equal(CRAFTING_RECIPES.length, 12);
   for (const r of CRAFTING_RECIPES) {
     assert.ok(ITEM_CATALOG[r.outputItemId], `Invalid recipe output ${r.outputItemId}`);
     assert.ok(r.ingredients.length >= 2, `Recipe ${r.id} should have at least 2 ingredients`);
@@ -194,7 +199,7 @@ test('investigation clue board unlocks permanent party bonuses and prevents doub
 
 test('side quests track live progress, grant rewards once, and report HUD badges accurately', () => {
   let save = createNewSaveData('lucas');
-  assert.equal(SIDE_QUESTS.length, 8);
+  assert.equal(SIDE_QUESTS.length, 30);
   assert.equal(countReadyRpgNotifications(save).readySideQuests, 0);
 
   // Complete workshop intro via upgrading weapon
@@ -226,7 +231,7 @@ test('side quests track live progress, grant rewards once, and report HUD badges
   assert.equal(countReadyRpgNotifications(save).readySideQuests, 1);
 });
 
-test('enemy material drop tables guarantee rare/epic loot on bosses and valid catalog items for all enemies', () => {
+test('enemy material drop tables guarantee rare/epic loot on bosses and valid catalog items for all 12 enemies', () => {
   const kinds = [
     'demodog',
     'demobat',
@@ -235,11 +240,23 @@ test('enemy material drop tables guarantee rare/epic loot on bosses and valid ca
     'demogorgon',
     'alpha_demogorgon',
     'vecna',
+    'mist_hound',
+    'bunker_sentry',
+    'spore_spider',
+    'crimson_demogorgon',
+    'henry_echo',
   ] as const;
 
   for (const kind of kinds) {
     for (const roll of [0.05, 0.5, 0.9]) {
-      const drops = computeEnemyMaterialDrop(kind, kind === 'alpha_demogorgon' || kind === 'vecna', roll);
+      const drops = computeEnemyMaterialDrop(
+        kind,
+        kind === 'alpha_demogorgon' ||
+          kind === 'vecna' ||
+          kind === 'crimson_demogorgon' ||
+          kind === 'henry_echo',
+        roll
+      );
       for (const d of drops) {
         assert.ok(ITEM_CATALOG[d.itemId], `Drop item ${d.itemId} missing from ITEM_CATALOG`);
         assert.equal(ITEM_CATALOG[d.itemId].category, 'material');
@@ -315,4 +332,94 @@ test('v1.0.0 legacy saves load cleanly and v2 RPG fields round-trip safely throu
   assert.equal(parsedV2.enemyKillsByKind?.demodog, 7);
   assert.equal(parsedV2.craftedCount, 4);
   assert.equal(getInventoryItemQty(parsedV2.inventory, 'rift_crystal'), 2);
+});
+
+test('Etapa 3-5 Clue Board deductions (10 total) apply permanent party bonuses', () => {
+  let save = createNewSaveData('max');
+  assert.equal(INVESTIGATIONS.length, 10);
+  const before = computeCharacterStats('max', save.characterProgress.max, save.inventory, save.solvedInvestigations);
+
+  save.collectedDocuments = [
+    'doc_will_sketchbook',
+    'doc_arcade_scores',
+    'doc_starcourt_manifest',
+    'doc_hopper_casefile',
+    'doc_library_blueprint',
+  ];
+
+  const solvedSignal = solveInvestigation(save, 'inv_byers_signal');
+  assert.equal(solvedSignal.success, true);
+  save = solvedSignal.nextSave;
+
+  const solvedUnderground = solveInvestigation(save, 'inv_hawkins_underground');
+  assert.equal(solvedUnderground.success, true);
+  save = solvedUnderground.nextSave;
+
+  const bonuses = computeInvestigationBonuses(save.solvedInvestigations);
+  assert.equal(bonuses.speedBonus, 12);
+  assert.equal(bonuses.defenseBonus, 6);
+  assert.equal(bonuses.maxHpBonus, 20);
+
+  const after = computeCharacterStats('max', save.characterProgress.max, save.inventory, save.solvedInvestigations);
+  assert.equal(after.speed, before.speed + 12);
+  assert.equal(after.defense, before.defense + 6);
+  assert.equal(after.maxHp, before.maxHp + 20);
+});
+
+test('v2.0 Hunting Contracts, Difficulty Multipliers, and New Game+ preserve progression safely', () => {
+  assert.equal(HUNTING_CONTRACTS.length, 8);
+  let save = createNewSaveData('eleven');
+  save.enemyKillsByKind = { demodog: 12, mist_hound: 6, crimson_demogorgon: 1 };
+
+  const evals = evaluateHuntingContracts(save);
+  const ready = evals.filter((c) => c.readyToClaim);
+  assert.ok(ready.length >= 2, 'Expected at least 2 hunting contracts ready to claim');
+  assert.equal(countReadyRpgNotifications(save).readyContracts, ready.length);
+
+  const firstId = ready[0].definition.id;
+  const claimed = claimHuntingContract(save, firstId);
+  assert.equal(claimed.success, true);
+  assert.ok(claimed.rewardXp > 0);
+  assert.equal(claimHuntingContract(claimed.nextSave, firstId).success, false);
+
+  // Difficulty multipliers scale monotonically across historia < normal < pesadelo < NG+
+  const hist = getDifficultyMultipliers('historia', 0);
+  const norm = getDifficultyMultipliers('normal', 0);
+  const pesa = getDifficultyMultipliers('pesadelo', 0);
+  const ng1 = getDifficultyMultipliers('pesadelo', 1);
+  assert.ok(hist.enemyHpMult < norm.enemyHpMult && norm.enemyHpMult < pesa.enemyHpMult);
+  assert.ok(pesa.enemyHpMult < ng1.enemyHpMult && ng1.xpMult > pesa.xpMult);
+
+  // New Game+ preserves character levels, forge tiers, skills, and relics while resetting story & incrementing cycle
+  save = claimed.nextSave;
+  save.characterProgress.eleven.level = 18;
+  save.characterProgress.eleven.weaponTier = 4;
+  save.inventory = addItemToInventory(save.inventory, 'dimension_x_blade', 1);
+  save.inventory = addItemToInventory(save.inventory, 'lab_keycard', 1);
+  save.defeatedBosses = ['alpha_demogorgon', 'vecna'];
+  save.clearedRifts = ['rift_mirkwood', 'rift_dimension_x'];
+  save.survivalBestWave = 7;
+  save.survivalBestScore = 4200;
+
+  const ngSave = createNewGamePlusSave(save);
+  assert.equal(ngSave.ngPlusCycle, 1);
+  assert.equal(ngSave.difficulty, 'pesadelo');
+  assert.equal(ngSave.chapter, 1);
+  assert.equal(ngSave.currentMap, 'hawkins');
+  assert.equal(ngSave.defeatedBosses.length, 0);
+  assert.equal((ngSave.clearedRifts || []).length, 0);
+  assert.equal(ngSave.characterProgress.eleven.level, 18);
+  assert.equal(ngSave.characterProgress.eleven.weaponTier, 4);
+  assert.ok(ngSave.inventory.some((i) => i.id === 'dimension_x_blade'));
+  assert.equal(ngSave.inventory.some((i) => i.id === 'lab_keycard'), false);
+  assert.equal(ngSave.survivalBestWave, 7);
+  assert.equal(ngSave.survivalBestScore, 4200);
+
+  // Round-trip NG+ save through JSON parser
+  const parsed = parseSaveData(serializeSaveData(ngSave));
+  assert.ok(parsed);
+  assert.equal(parsed.ngPlusCycle, 1);
+  assert.equal(parsed.difficulty, 'pesadelo');
+  assert.equal(parsed.survivalBestWave, 7);
+  assert.equal(parsed.survivalBestScore, 4200);
 });

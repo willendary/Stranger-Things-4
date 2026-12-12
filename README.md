@@ -1,6 +1,6 @@
 # Stranger Things — The Upside Down
 
-RPG de ação, exploração e sobrevivência em Pixel Art HD para **Web (Desktop e Mobile)** e **Android**, com campanha offline de 7 capítulos, 8 mapas interconectados, 6 personagens jogáveis com árvores de evolução, 3 puzzles, chefes em múltiplas fases, áudio synth Web Audio, acessibilidade e controles táteis.
+RPG de ação, exploração e sobrevivência em Arte HD para **Web (Desktop e Mobile)** e **Android**, com campanha offline de ~20 horas, 20 mapas interconectados, 6 personagens jogáveis (Nível 1→30), Oficina de Crafting & Forja, Mural de Pistas, 30 missões secundárias, 7 enigmas, 8 Contratos de Caça, Modo Sobrevivência, Nova Campanha+ (Pesadelo), áudio synth Web Audio e controles táteis.
 
 > **Aviso de projeto independente de fã (sem vínculo oficial):** este projeto é independente, sem fins comerciais e **não possui qualquer afiliação, patrocínio, aprovação ou endosso** da Netflix ou dos detentores de direitos de *Stranger Things*. Toda a programação, arte pixel art procedural, trilha synth Web Audio e textos do jogo foram criados de forma autoral.
 
@@ -12,21 +12,20 @@ RPG de ação, exploração e sobrevivência em Pixel Art HD para **Web (Desktop
 
 ## Informações Públicas, Versão e Requisitos
 
-- **Versão atual:** `v1.0.0`
+- **Versão atual:** `v2.0.0`
 - **Página pública (GitHub Pages):** publicada em `./` (jogo direto) e `./sobre.html` (descrição, screenshots reais, requisitos, notas da versão, privacidade, suporte e créditos).
 - **Requisitos Web:** navegador moderno (Chrome, Edge, Firefox ou Safari) em desktop ou mobile com suporte a HTML5 Canvas 2D, Web Audio API e `localStorage`. Funciona 100% offline após carregado.
 - **Requisitos Android:** Android 7.0+ (API 24+, target SDK 35+), ~25 MB livres de armazenamento interno.
 - **Privacidade:** zero contas, zero telemetria, zero anúncios; todos os dados ficam apenas no dispositivo e podem ser apagados em 2 etapas no menu **Privacidade**. Veja a política completa em [PRIVACY.md](PRIVACY.md).
 - **Suporte e reporte de bugs:** abra uma issue em [GitHub Issues](https://github.com/willendary/Stranger-Things-4/issues) informando a versão exibida no menu de pausa, navegador/aparelho e passos para reproduzir.
 
-## Notas da Versão (`v1.0.0`)
+## Notas da Versão (`v2.0.0`)
 
-- Campanha completa de 7 capítulos em 8 mapas (Hawkins + Mundo Invertido) com 6 personagens jogáveis.
-- Combate balanceado com mira assistida, esquiva, habilidade especial, cura rápida e chefes em múltiplas fases.
-- Trilha synth e efeitos sonoros em Web Audio API com volumes separados e suspensão automática em segundo plano.
-- Acessibilidade completa: texto ampliado, movimento reduzido, sinais visuais e velocidade de diálogo.
-- Salvamento local resiliente com backup rotativo, exportação/importação JSON e exclusão total em 2 etapas.
-- Atualizador Android (canal direto) com HTTPS estrito, allowlist de hosts/redirects, verificação de integridade SHA-256, checagem de espaço livre, cancelamento seguro e bloqueio de downgrade.
+- **Revolução Visual HD:** texturas ilustradas sem emendas, retratos 128×128, cenários detalhados dos anos 80, iluminação dinâmica e 12 criaturas com sprites anatômicos HD.
+- **20 Mapas Interconectados:** Hawkins completa (Starcourt Mall, Delegacia, Casa dos Byers, Biblioteca, Palace Arcade), Mirkwood Profunda, Bunker Soviético, Sótão Creel, Watergate, Hawkins Invertida, Dimensão X e Santuário Mental.
+- **Sistemas RPG & 20h de Conteúdo:** Nível 1→30, 6 habilidades por herói, Oficina com 12 receitas e Forja I→V, 30 missões secundárias, 22 documentos de lore, 10 deduções no Mural de Pistas, 7 enigmas e 5 Fendas Dinâmicas.
+- **Endgame Completo:** 8 Contratos de Caça, Arena *Ondas da Fenda* (Modo Sobrevivência), 3 dificuldades (*História*, *Normal*, *Pesadelo*) e **Nova Campanha+ (NG+ Pesadelo)**.
+- **Compatibilidade & Segurança:** migração retrocompatível `v1.0.0 → v2.0.0`, backup rotativo JSON, acessibilidade completa e atualizador Android com verificação SHA-256.
 
 ## Executar e validar localmente
 

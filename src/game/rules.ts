@@ -13,6 +13,7 @@ import type {
   CharacterProgress,
   EnemyKind,
   EnemyRuntime,
+  GameDifficulty,
   GameMapDefinition,
   InventoryItem,
   ItemRarity,
@@ -115,6 +116,8 @@ export function computeCharacterStats(
   maxHp += clueBonus.maxHpBonus;
   maxEnergy += clueBonus.maxEnergyBonus;
   attack += clueBonus.attackBonus;
+  defense += clueBonus.defenseBonus;
+  speed += clueBonus.speedBonus;
   critChance += clueBonus.critBonus;
 
   const clampedCdr = Math.min(0.5, cooldownReduction);
@@ -577,6 +580,36 @@ export function validatePuzzleAnswer(puzzleId: PuzzleId, input: string[]): boole
   if (puzzleId === 'lab_terminal') {
     return input.join('') === '0011';
   }
+  if (puzzleId === 'byers_lights') {
+    return input.length === 3 && input[0] === 'R' && input[1] === 'U' && input[2] === 'N';
+  }
+  if (puzzleId === 'arcade_cipher') {
+    return (
+      input.length === 4 &&
+      input[0] === 'UP' &&
+      input[1] === 'RIGHT' &&
+      input[2] === 'DOWN' &&
+      input[3] === 'LEFT'
+    );
+  }
+  if (puzzleId === 'bunker_reactor') {
+    return (
+      input.length === 4 &&
+      input[0] === 'A' &&
+      input[1] === 'C' &&
+      input[2] === 'B' &&
+      input[3] === 'D'
+    );
+  }
+  if (puzzleId === 'creel_attic_chimes') {
+    return (
+      input.length === 4 &&
+      input[0] === '12' &&
+      input[1] === '9' &&
+      input[2] === '6' &&
+      input[3] === '3'
+    );
+  }
   return false;
 }
 
@@ -619,6 +652,12 @@ export function createNewSaveData(characterId: CharacterId = 'eleven'): SaveGame
     solvedInvestigations: [],
     enemyKillsByKind: {},
     craftedCount: 0,
+    difficulty: 'normal',
+    ngPlusCycle: 0,
+    huntingContractsClaimed: [],
+    clearedRifts: [],
+    survivalBestWave: 0,
+    survivalBestScore: 0,
     stats: {
       enemiesDefeated: 0,
       elapsedSeconds: 0,
@@ -872,7 +911,15 @@ export function parseSaveData(raw: string): SaveGameData | null {
     const safeCollectedDocs = sanitizeStrArr(parsed.collectedDocuments);
 
     // Bidirectionally reconcile puzzle & boss milestones with campaign flags to prevent legacy softlocks
-    const validPuzzleIds: PuzzleId[] = ['school_lock', 'creel_clock', 'lab_terminal'];
+    const validPuzzleIds: PuzzleId[] = [
+      'school_lock',
+      'creel_clock',
+      'lab_terminal',
+      'byers_lights',
+      'arcade_cipher',
+      'bunker_reactor',
+      'creel_attic_chimes',
+    ];
     const solvedSet = new Set<PuzzleId>(
       sanitizeStrArr(parsed.solvedPuzzles).filter((p): p is PuzzleId =>
         validPuzzleIds.includes(p as PuzzleId)
@@ -882,6 +929,10 @@ export function parseSaveData(raw: string): SaveGameData | null {
       ['school_lock', 'school_lock_solved'],
       ['creel_clock', 'creel_clock_solved'],
       ['lab_terminal', 'lab_terminal_solved'],
+      ['byers_lights', 'byers_lights_solved'],
+      ['arcade_cipher', 'arcade_cipher_solved'],
+      ['bunker_reactor', 'bunker_reactor_solved'],
+      ['creel_attic_chimes', 'creel_attic_chimes_solved'],
     ];
     for (const [puzzleId, flagKey] of puzzleFlagMap) {
       if (solvedSet.has(puzzleId) || safeFlags[flagKey]) {
@@ -894,6 +945,8 @@ export function parseSaveData(raw: string): SaveGameData | null {
     const bossSet = new Set<string>(sanitizeStrArr(parsed.defeatedBosses));
     const bossFlagMap: Array<[string, string]> = [
       ['alpha_demogorgon', 'alpha_demogorgon_defeated'],
+      ['crimson_demogorgon', 'crimson_demogorgon_defeated'],
+      ['henry_echo', 'henry_echo_defeated'],
       ['vecna', 'vecna_defeated'],
     ];
     for (const [bossId, flagKey] of bossFlagMap) {
@@ -922,6 +975,11 @@ export function parseSaveData(raw: string): SaveGameData | null {
       'demogorgon',
       'alpha_demogorgon',
       'vecna',
+      'mist_hound',
+      'bunker_sentry',
+      'spore_spider',
+      'crimson_demogorgon',
+      'henry_echo',
     ]);
     const safeKillsByKind: Partial<Record<EnemyKind, number>> = {};
     if (
@@ -943,6 +1001,26 @@ export function parseSaveData(raw: string): SaveGameData | null {
     const safeCraftedCount =
       typeof parsed.craftedCount === 'number' && Number.isFinite(parsed.craftedCount)
         ? Math.max(0, Math.min(9999, Math.round(parsed.craftedCount)))
+        : 0;
+    const validDifficulties = new Set<GameDifficulty>(['historia', 'normal', 'pesadelo']);
+    const safeDifficulty: GameDifficulty =
+      typeof parsed.difficulty === 'string' &&
+      validDifficulties.has(parsed.difficulty as GameDifficulty)
+        ? (parsed.difficulty as GameDifficulty)
+        : 'normal';
+    const safeNgPlusCycle =
+      typeof parsed.ngPlusCycle === 'number' && Number.isFinite(parsed.ngPlusCycle)
+        ? Math.max(0, Math.min(10, Math.round(parsed.ngPlusCycle)))
+        : 0;
+    const safeHuntingContractsClaimed = sanitizeStrArr(parsed.huntingContractsClaimed);
+    const safeClearedRifts = sanitizeStrArr(parsed.clearedRifts);
+    const safeSurvivalBestWave =
+      typeof parsed.survivalBestWave === 'number' && Number.isFinite(parsed.survivalBestWave)
+        ? Math.max(0, Math.min(999, Math.round(parsed.survivalBestWave)))
+        : 0;
+    const safeSurvivalBestScore =
+      typeof parsed.survivalBestScore === 'number' && Number.isFinite(parsed.survivalBestScore)
+        ? Math.max(0, Math.min(9999999, Math.round(parsed.survivalBestScore)))
         : 0;
 
     const stats = computeCharacterStats(
@@ -998,6 +1076,12 @@ export function parseSaveData(raw: string): SaveGameData | null {
       solvedInvestigations: safeSolvedInvestigations,
       enemyKillsByKind: safeKillsByKind,
       craftedCount: safeCraftedCount,
+      difficulty: safeDifficulty,
+      ngPlusCycle: safeNgPlusCycle,
+      huntingContractsClaimed: safeHuntingContractsClaimed,
+      clearedRifts: safeClearedRifts,
+      survivalBestWave: safeSurvivalBestWave,
+      survivalBestScore: safeSurvivalBestScore,
       stats: {
         enemiesDefeated:
           typeof incomingStats?.enemiesDefeated === 'number' &&
