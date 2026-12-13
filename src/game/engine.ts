@@ -1839,12 +1839,15 @@ export class StrangerThingsEngine {
     this.clampCamera();
 
     // Dynamic combat music crossfade
+    const bossAggro = this.enemies.some(
+      (e) => e.isBoss && e.state !== 'ko' && Math.hypot(e.x - this.player.x, e.y - this.player.y) < 440
+    );
     const aggro = this.enemies.some(
       (e) =>
         e.state !== 'ko' &&
         Math.hypot(e.x - this.player.x, e.y - this.player.y) < (e.isBoss ? 440 : 280)
     );
-    synthAudio.setMood(aggro ? 'combat' : this.map.musicTrack);
+    synthAudio.setMood(bossAggro ? 'boss' : aggro ? 'combat' : this.map.musicTrack);
 
     // Smart throttled HUD updates (~4Hz)
     this.hudThrottle -= dt;
@@ -3311,6 +3314,8 @@ export class StrangerThingsEngine {
   }
 
   private finishRun(outcome: 'victory' | 'defeat'): void {
+    synthAudio.playStinger(outcome);
+    synthAudio.setMood(outcome === 'victory' ? 'emotional' : 'horror');
     const activeBoss = this.enemies.find((e) => e.isBoss && e.state !== 'ko');
     const summary: RunSummarySnapshot = {
       outcome,

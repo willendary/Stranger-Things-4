@@ -3,6 +3,12 @@
 Todas as mudanças relevantes deste projeto são registradas neste arquivo.
 O versionamento segue [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`).
 
+## [3.1.0] — 2026-12-13
+
+- Personagens autênticos: camada de identidade visual original (inspirada nos visuais icônicos, sem copiar fotos/assets) em retratos de diálogo, seleção, ranking e sprites no mundo — Eleven de cabelo raspado e flanela xadrez, Max de tranças/sardas/fones/skate, Dustin de cachos/boné/sorriso com falha/antena, Lucas de bandana camuflada/estilingue, Steve de topete volumoso/polo listrada/taco de pregos, Nancy de permanente/tiracolo de espingarda, Robin de bob/sardas/colete com pins, Eddie de juba cacheada/camiseta do clube/coleto jeans/palheta, Joyce de bob desfiado/luzes de Natal, Hopper de barba/distintivo, Erica de tranças com contas, Murray calvo de óculos/barba, Owens de jaleco/gravata e Vecna descarnado com garras longas e vinhas. Proporções por personagem (adultos maiores, crianças menores) sem mudar hitboxes, gameplay ou saves.
+- Inimigos autênticos: Demogorgon/Alpha/Carmesim com fileiras de dentes nas pétalas, costelas e garras alongadas; Demodog quadrúpede com crista e boca de pétalas dentada; Demobat com orelhas, presas e cauda farpada; possuído (thrall) com olhos leitosos, veias e braços contorcidos; Vecna com costelas, fendas no nariz e mão esquerda de garras enormes; Eco de Henry loiro de uniforme branco de enfermeiro; além de detalhes em cão de névoa, aranha de esporos, sentinela e vinha mental.
+- Trilha sonora original anos 80 (WebAudio procedural, sem copiar temas/melodias da série): "Sinal de Hawkins" (tela inicial), "Ruas de Hawkins" (cidade), "Âncoras" piano emocional (diálogos), "Algo na Floresta" (tensão), "O Outro Lado" (Mundo Invertido), "Fuga de Bicicleta" (combate) e "O Relógio de Creel" (chefes), com crossfade na virada do compasso, loops contínuos, stingers originais de vitória/derrota/chefe e respeito a mudo/volume/pausa; desbloqueio no primeiro toque (iOS).
+
 ## [3.0.5] — 2026-12-13
 
 - Login Google no Safari: removido o `await setPersistence` antes do popup (quebrava o gesto do usuário e a janela do Google não conectava de volta); persistência/resolver agora são configurados na inicialização (`initializeAuth`) e o popup abre sincronamente no toque. Resultado do popup é aplicado imediatamente, sem depender só do `onAuthStateChanged`. Diagnóstico visível na tela de login (versão + estado do Firebase/erro).

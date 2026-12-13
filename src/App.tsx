@@ -204,7 +204,12 @@ export default function App() {
   // Mirror game state to document.body.dataset.state
   useEffect(() => {
     document.body.dataset.state = screenState;
+    if (screenState === 'title') synthAudio.setMood('title');
   }, [screenState]);
+
+  useEffect(() => {
+    if (overlay?.type === 'dialogue') synthAudio.setMood('emotional');
+  }, [overlay]);
 
   // Track OS prefers-reduced-motion live changes
   useEffect(() => {

@@ -3,7 +3,18 @@
 // Prophet-5/Juno detuned arpeggiators, lush polyphonic string/brass pads, Moog sub-bass,
 // 80s gated drums, nocturnal ambience, and multi-layered foley SFX.
 
-export type MusicMood = 'hawkins' | 'horror' | 'upside_down' | 'combat';
+export type MusicMood = 'title' | 'hawkins' | 'emotional' | 'horror' | 'upside_down' | 'combat' | 'boss';
+
+/** Original procedural soundtrack catalogue (80s synth atmosphere, no copied themes). */
+export const MUSIC_TRACKS: Record<MusicMood, { title: string; context: string }> = {
+  title: { title: 'Sinal de Hawkins', context: 'tela inicial' },
+  hawkins: { title: 'Ruas de Hawkins', context: 'exploração na cidade' },
+  emotional: { title: 'Âncoras', context: 'diálogos e momentos emocionais' },
+  horror: { title: 'Algo na Floresta', context: 'áreas de tensão' },
+  upside_down: { title: 'O Outro Lado', context: 'Mundo Invertido' },
+  combat: { title: 'Fuga de Bicicleta', context: 'combate' },
+  boss: { title: 'O Relógio de Creel', context: 'chefes' },
+};
 
 interface ChordBar {
   root: number;
@@ -113,6 +124,33 @@ const MOOD_SCORES: Record<MusicMood, { bpm: number; bars: ChordBar[] }> = {
       },
     ],
   },
+  title: {
+    bpm: 84,
+    bars: [
+      { root: 36.71, chord: [73.42, 110.0, 146.83, 174.61], arp: [146.83, 174.61, 220.0, 293.66, 261.63, 220.0, 174.61, 146.83] },
+      { root: 29.14, chord: [58.27, 87.31, 116.54, 146.83], arp: [116.54, 146.83, 174.61, 233.08, 220.0, 174.61, 146.83, 116.54] },
+      { root: 43.65, chord: [87.31, 130.81, 174.61, 220.0], arp: [174.61, 220.0, 261.63, 349.23, 329.63, 261.63, 220.0, 174.61] },
+      { root: 41.2, chord: [82.41, 110.0, 138.59, 164.81], arp: [138.59, 164.81, 220.0, 277.18, 261.63, 220.0, 164.81, 138.59] },
+    ],
+  },
+  emotional: {
+    bpm: 72,
+    bars: [
+      { root: 43.65, chord: [87.31, 130.81, 174.61, 220.0], arp: [349.23, 261.63, 220.0, 261.63, 293.66, 220.0, 174.61, 220.0] },
+      { root: 36.71, chord: [73.42, 110.0, 146.83, 174.61], arp: [293.66, 220.0, 174.61, 220.0, 261.63, 220.0, 146.83, 174.61] },
+      { root: 29.14, chord: [58.27, 87.31, 116.54, 146.83], arp: [233.08, 174.61, 146.83, 174.61, 220.0, 174.61, 116.54, 146.83] },
+      { root: 49.0, chord: [98.0, 146.83, 196.0, 246.94], arp: [246.94, 196.0, 146.83, 196.0, 293.66, 246.94, 196.0, 146.83] },
+    ],
+  },
+  boss: {
+    bpm: 132,
+    bars: [
+      { root: 36.71, chord: [73.42, 110.0, 146.83, 174.61], arp: [146.83, 146.83, 174.61, 220.0, 207.65, 174.61, 146.83, 130.81] },
+      { root: 34.65, chord: [69.3, 103.83, 130.81, 164.81], arp: [138.59, 138.59, 164.81, 207.65, 196.0, 164.81, 138.59, 123.47] },
+      { root: 29.14, chord: [58.27, 87.31, 116.54, 146.83], arp: [116.54, 116.54, 146.83, 174.61, 233.08, 174.61, 146.83, 130.81] },
+      { root: 41.2, chord: [82.41, 110.0, 138.59, 164.81], arp: [164.81, 164.81, 207.65, 246.94, 277.18, 246.94, 207.65, 164.81] },
+    ],
+  },
 };
 
 function createHallReverbImpulse(ctx: AudioContext, durationSec = 2.5, decay = 2.8): AudioBuffer {
@@ -209,6 +247,8 @@ class SynthAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private musicBus: GainNode | null = null;
+  private crossfadeGain: GainNode | null = null;
+  private pendingMood: MusicMood | null = null;
   private reverbSend: GainNode | null = null;
   private delaySend: GainNode | null = null;
   private sfxGain: GainNode | null = null;
@@ -266,8 +306,12 @@ class SynthAudioEngine {
       const musicActive = !this.paused && !this.backgroundSuspended ? this.musicVolume : 0;
       const musicBus = ctx.createGain();
       musicBus.gain.value = 0.42 * musicActive;
-      musicBus.connect(compressor);
+      const crossfadeGain = ctx.createGain();
+      crossfadeGain.gain.value = 1;
+      musicBus.connect(crossfadeGain);
+      crossfadeGain.connect(compressor);
       this.musicBus = musicBus;
+      this.crossfadeGain = crossfadeGain;
 
       // Stereo Hall Reverb Bus (Lexicon 1980s dark cinema feel)
       const reverb = ctx.createConvolver();
@@ -411,7 +455,45 @@ class SynthAudioEngine {
   }
 
   public setMood(nextMood: MusicMood): void {
-    this.mood = nextMood;
+    if (nextMood === this.mood) { this.pendingMood = null; return; }
+    // Crossfade at the next bar boundary so loops never cut mid-phrase.
+    if (!this.ctx || this.schedulerId === null) { this.mood = nextMood; this.pendingMood = null; return; }
+    this.pendingMood = nextMood;
+  }
+
+  public getMood(): MusicMood { return this.pendingMood ?? this.mood; }
+
+  /** Original victory/defeat/boss stingers, respecting mute + music volume. */
+  public playStinger(kind: 'victory' | 'defeat' | 'boss'): void {
+    if (!this.ctx || !this.musicBus || this.muted || this.backgroundSuspended || this.musicVolume <= 0.005) return;
+    if (this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime + 0.02;
+    const notes: Record<string, Array<[number, number, number]>> = {
+      victory: [[293.66, 0, 0.5], [349.23, 0.16, 0.5], [440.0, 0.32, 0.7], [587.33, 0.52, 1.1]],
+      defeat: [[220.0, 0, 0.8], [207.65, 0.35, 0.8], [174.61, 0.7, 1.2], [146.83, 1.1, 1.6]],
+      boss: [[73.42, 0, 1.0], [73.42, 0.28, 1.0], [87.31, 0.56, 1.3]],
+    };
+    for (const [freq, at, dur] of notes[kind]) this.triggerPianoNote(freq, now + at, dur, kind === 'boss' ? 0.22 : 0.16);
+    if (kind === 'boss') this.triggerAnalogKick(now, 0.4, 90, 30, 0.6);
+  }
+
+  private triggerPianoNote(freq: number, time: number, dur: number, volume = 0.13): void {
+    if (!this.ctx || !this.musicBus || !this.reverbSend) return;
+    const ctx = this.ctx;
+    const osc = ctx.createOscillator();
+    const harm = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle'; harm.type = 'sine';
+    osc.frequency.setValueAtTime(freq, time);
+    harm.frequency.setValueAtTime(freq * 2, time);
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(volume, time + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0008, time + dur);
+    const harmGain = ctx.createGain(); harmGain.gain.value = 0.32;
+    osc.connect(gain); harm.connect(harmGain); harmGain.connect(gain);
+    gain.connect(this.musicBus); gain.connect(this.reverbSend);
+    osc.start(time); harm.start(time);
+    osc.stop(time + dur + 0.05); harm.stop(time + dur + 0.05);
   }
 
   private startAmbientBeds(): void {
@@ -508,14 +590,25 @@ class SynthAudioEngine {
         return;
       }
 
-      const score = MOOD_SCORES[this.mood];
-      const stepDur = 60 / score.bpm / 2; // Crisp 8th-note grid
+      let stepDur = 60 / MOOD_SCORES[this.mood].bpm / 2; // Crisp 8th-note grid
 
       if (this.nextNoteTime < this.ctx.currentTime - 0.15) {
         this.nextNoteTime = this.ctx.currentTime + 0.05;
       }
 
       while (this.nextNoteTime < this.ctx.currentTime + 0.16) {
+        if (this.pendingMood && this.stepIndex % 8 === 0) {
+          this.mood = this.pendingMood;
+          this.pendingMood = null;
+          if (this.crossfadeGain) {
+            const t = this.nextNoteTime;
+            this.crossfadeGain.gain.cancelScheduledValues(t);
+            this.crossfadeGain.gain.setValueAtTime(0.35, t);
+            this.crossfadeGain.gain.linearRampToValueAtTime(1, t + 0.9);
+          }
+        }
+        const scoreNow = MOOD_SCORES[this.mood];
+        stepDur = 60 / scoreNow.bpm / 2;
         this.scheduleStep(this.stepIndex, this.nextNoteTime, stepDur);
         this.nextNoteTime += stepDur;
         this.stepIndex++;
@@ -536,7 +629,7 @@ class SynthAudioEngine {
         this.droneOsc1.frequency.setTargetAtTime(bar.root, time, 0.35);
         this.droneOsc2.frequency.setTargetAtTime(bar.root * 1.004, time, 0.35);
         this.droneGain.gain.setTargetAtTime(
-          this.mood === 'upside_down' ? 0.17 : this.mood === 'combat' ? 0.14 : 0.1,
+          this.mood === 'upside_down' ? 0.17 : this.mood === 'boss' ? 0.17 : this.mood === 'combat' ? 0.14 : 0.1,
           time,
           0.3
         );
@@ -554,23 +647,30 @@ class SynthAudioEngine {
       this.triggerAnalogPad(bar.chord, time, stepDur * 7.8);
     }
 
-    // 1. Iconic dual-oscillator analog 1980s synth arpeggio
+    // 1. Analog synth arpeggio (sparse piano in emotional scenes)
     const arpFreq = bar.arp[stepInBar];
-    this.triggerAnalogArp(arpFreq, time, stepDur, step);
+    if (this.mood === 'emotional') {
+      if (stepInBar % 2 === 0) this.triggerPianoNote(arpFreq, time, stepDur * 3.2, 0.12);
+    } else if (this.mood === 'title') {
+      this.triggerAnalogArp(arpFreq, time, stepDur * 1.4, step);
+      if (stepInBar === 0) this.triggerPianoNote(arpFreq * 2, time, stepDur * 6, 0.07);
+    } else {
+      this.triggerAnalogArp(arpFreq, time, stepDur, step);
+    }
 
     // 2. Pulsing Moog bassline (driving 8ths in combat, heartbeat pulse in Hawkins/horror)
     if (
-      this.mood === 'combat' ||
+      this.mood === 'combat' || this.mood === 'boss' ||
       stepInBar === 0 ||
       stepInBar === 3 ||
       (this.mood === 'hawkins' && stepInBar === 6)
     ) {
-      this.triggerMoogBass(bar.root, time, stepDur * (this.mood === 'combat' ? 0.85 : 1.5));
+      this.triggerMoogBass(bar.root, time, stepDur * (this.mood === 'combat' || this.mood === 'boss' ? 0.85 : 1.5));
     }
 
     // 3. Cinematic percussion (80s gated drums in combat, deep ominous pulse in horror/upside_down)
-    if (this.mood === 'combat') {
-      if (stepInBar === 0 || stepInBar === 3 || stepInBar === 4) {
+    if (this.mood === 'combat' || this.mood === 'boss') {
+      if (stepInBar === 0 || stepInBar === 3 || stepInBar === 4 || (this.mood === 'boss' && stepInBar === 6)) {
         this.triggerAnalogKick(time, 0.34);
       }
       if (stepInBar === 2 || stepInBar === 6) {
