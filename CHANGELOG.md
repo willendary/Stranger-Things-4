@@ -3,6 +3,14 @@
 Todas as mudanças relevantes deste projeto são registradas neste arquivo.
 O versionamento segue [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`).
 
+## [3.0.1] — 2026-12-12
+
+### Corrigido (login Google no iPhone + ranking)
+- Login com Google no iPhone Safari/PWA agora usa **redirect** (`signInWithRedirect` + `getRedirectResult` ao abrir o jogo), pois popups são bloqueados/quebram no iOS; desktop continua com popup e cai para redirect se o popup for bloqueado.
+- Erros de autenticação agora mostram a causa específica (ex.: `auth/unauthorized-domain` com a instrução de autorizar `willendary.github.io` no Firebase Console, `auth/operation-not-allowed` se o provedor Google estiver desativado), em vez da mensagem genérica.
+- **Jogar de lado (paisagem):** manifest já permitia qualquer orientação; agora o layout compacta HUD e janelas em telas baixas deitadas, usa altura dinâmica (`dvh`) e safe-areas, e há botão **“⛶ Deitado”** que pede tela cheia e trava em paisagem onde o navegador suporta (no iPhone, basta girar o aparelho). Retrato continua funcionando.
+- Totais de progresso dinâmicos: tela de identificação e ranking mostram **Cap. X/14** e **Y/34 mapas** (antes fixos em /7 e /20), incluindo limites de perfil e regras do Firestore (regras precisam ser publicadas no Firebase Console para valerem no servidor).
+
 ## [3.0.0] — 2026-12-12
 
 ### Adicionado (Ato II — O Coração da Colmeia)

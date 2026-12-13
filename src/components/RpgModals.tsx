@@ -19,7 +19,7 @@ import {
   ITEM_RARITY_META,
   MAX_GEAR_TIER,
 } from '../game/rpgSystems';
-import { buildQuests, ITEM_CATALOG, LORE_DOCUMENTS } from '../game/story';
+import { buildQuests, ITEM_CATALOG, LORE_DOCUMENTS, TOTAL_CHAPTERS } from '../game/story';
 import type {
   CharacterId,
   GameDifficulty,
@@ -2229,7 +2229,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
               {isVictory ? 'Tempo' : 'Capítulo'}
             </div>
             <div className="font-mono-num text-base font-bold text-white">
-              {isVictory ? timeFmt : `${summary.chapterReached}/7`}
+              {isVictory ? timeFmt : `${summary.chapterReached}/${TOTAL_CHAPTERS}`}
             </div>
           </div>
           <div className="rounded bg-[#181220] border border-[#2d2236] py-2.5 px-1">

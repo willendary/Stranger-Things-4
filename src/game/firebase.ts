@@ -2,7 +2,11 @@ import { initializeApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  browserLocalPersistence,
+  getRedirectResult,
+  setPersistence,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -23,6 +27,8 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { CHARACTERS } from './characters';
+import { TOTAL_MAPS } from './maps';
+import { TOTAL_CHAPTERS } from './story';
 import {
   mergeSaveIntoProfile,
   normalizePlayerNameKey,
@@ -103,31 +109,90 @@ if (typeof window !== 'undefined') {
   void testConnection();
 }
 
-export async function signInWithGoogle(): Promise<{ ok: true; user: User } | { ok: false; error: string }> {
+export type GoogleSignInResult =
+  | { ok: true; user: User }
+  | { ok: false; error: string; redirecting?: boolean };
+
+export function googleAuthErrorMessage(code: string): string {
+  switch (code) {
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'Login cancelado antes de concluir.';
+    case 'auth/unauthorized-domain':
+      return 'Este domínio (willendary.github.io) ainda não está autorizado no Firebase. No Firebase Console, abra Authentication > Settings > Authorized domains e adicione willendary.github.io. (auth/unauthorized-domain)';
+    case 'auth/operation-not-allowed':
+      return 'O login com Google não está ativado no Firebase. No Firebase Console, abra Authentication > Sign-in method e ative o provedor Google. (auth/operation-not-allowed)';
+    case 'auth/network-request-failed':
+      return 'Sem conexão com a internet para conectar ao Ranking Global. (auth/network-request-failed)';
+    default:
+      return `Não foi possível concluir o login com o Google${code ? ` (${code})` : ''}. Tente novamente.`;
+  }
+}
+
+function authErrorCode(error: unknown): string {
+  return typeof error === 'object' && error !== null && 'code' in error
+    ? String((error as { code?: unknown }).code ?? '')
+    : '';
+}
+
+/** iOS Safari (and installed PWAs) block/break Firebase popups: use redirect there. */
+export function shouldUseRedirectSignIn(
+  ua: string = typeof navigator !== 'undefined' ? navigator.userAgent : '',
+  maxTouchPoints: number = typeof navigator !== 'undefined' ? navigator.maxTouchPoints : 0,
+  standalone: boolean =
+    typeof window !== 'undefined' &&
+    (window.matchMedia?.('(display-mode: standalone)').matches ||
+      (navigator as { standalone?: boolean }).standalone === true)
+): boolean {
+  if (standalone) return true;
+  if (/iPhone|iPad|iPod|Android/i.test(ua)) return true;
+  // iPadOS reports as Macintosh but has touch points.
+  if (/Macintosh/i.test(ua) && maxTouchPoints > 1) return true;
+  return false;
+}
+
+async function startRedirectSignIn(): Promise<GoogleSignInResult> {
+  await setPersistence(auth, browserLocalPersistence).catch(() => undefined);
+  await signInWithRedirect(auth, googleProvider);
+  // Page navigates away to Google; this is only reached if navigation is delayed.
+  return { ok: false, redirecting: true, error: 'Redirecionando para o login do Google…' };
+}
+
+export async function signInWithGoogle(): Promise<GoogleSignInResult> {
   try {
+    if (shouldUseRedirectSignIn()) return await startRedirectSignIn();
     const result = await signInWithPopup(auth, googleProvider);
     return { ok: true, user: result.user };
   } catch (error: unknown) {
-    const code =
-      typeof error === 'object' && error !== null && 'code' in error
-        ? String((error as { code?: unknown }).code)
-        : '';
-    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-      return { ok: false, error: 'Login cancelado antes de concluir.' };
+    const code = authErrorCode(error);
+    console.error('Google sign-in error:', code, error);
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/popup-closed-by-user' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      try {
+        return await startRedirectSignIn();
+      } catch (redirectError: unknown) {
+        const redirectCode = authErrorCode(redirectError);
+        console.error('Google redirect sign-in error:', redirectCode, redirectError);
+        return { ok: false, error: googleAuthErrorMessage(redirectCode) };
+      }
     }
-    if (code === 'auth/popup-blocked') {
-      return {
-        ok: false,
-        error: 'O navegador bloqueou a janela de login do Google. Permita pop-ups e tente novamente.',
-      };
-    }
-    if (code === 'auth/network-request-failed') {
-      return { ok: false, error: 'Sem conexão com a internet para conectar ao Ranking Global.' };
-    }
-    return {
-      ok: false,
-      error: 'Não foi possível concluir o login com o Google. Tente novamente.',
-    };
+    return { ok: false, error: googleAuthErrorMessage(code) };
+  }
+}
+
+/** Call once on app load to finish a redirect sign-in returning from Google. */
+export async function completeGoogleRedirectSignIn(): Promise<GoogleSignInResult | null> {
+  try {
+    const result = await getRedirectResult(auth);
+    if (!result) return null;
+    return { ok: true, user: result.user };
+  } catch (error: unknown) {
+    const code = authErrorCode(error);
+    console.error('Google redirect result error:', code, error);
+    return { ok: false, error: googleAuthErrorMessage(code) };
   }
 }
 
@@ -172,9 +237,9 @@ function docToPlayerProfile(id: string, data: Record<string, unknown>): PlayerPr
     favoriteCharacter: favChar,
     bestScore: clampInt(data.bestScore, 0, 9999999),
     lastScore: clampInt(data.lastScore, 0, 9999999),
-    highestChapter: clampInt(data.highestChapter, 1, 7),
+    highestChapter: clampInt(data.highestChapter, 1, TOTAL_CHAPTERS),
     highestLevel: clampInt(data.highestLevel, 1, 30),
-    mostMapsDiscovered: clampInt(data.mostMapsDiscovered, 1, 20),
+    mostMapsDiscovered: clampInt(data.mostMapsDiscovered, 1, TOTAL_MAPS),
     totalEnemiesDefeated: clampInt(data.totalEnemiesDefeated, 0, 9999999),
     survivalBestWave: clampInt(data.survivalBestWave, 0, 999),
     survivalBestScore: clampInt(data.survivalBestScore, 0, 9999999),
@@ -260,9 +325,9 @@ function buildSanitizedStatsFields(profile: PlayerProfile) {
     favoriteCharacter: profile.favoriteCharacter,
     bestScore: clampInt(profile.bestScore, 0, 9999999),
     lastScore: clampInt(profile.lastScore, 0, 9999999),
-    highestChapter: clampInt(profile.highestChapter, 1, 7),
+    highestChapter: clampInt(profile.highestChapter, 1, TOTAL_CHAPTERS),
     highestLevel: clampInt(profile.highestLevel, 1, 30),
-    mostMapsDiscovered: clampInt(profile.mostMapsDiscovered, 1, 20),
+    mostMapsDiscovered: clampInt(profile.mostMapsDiscovered, 1, TOTAL_MAPS),
     totalEnemiesDefeated: clampInt(profile.totalEnemiesDefeated, 0, 9999999),
     survivalBestWave: clampInt(profile.survivalBestWave, 0, 999),
     survivalBestScore: clampInt(profile.survivalBestScore, 0, 9999999),

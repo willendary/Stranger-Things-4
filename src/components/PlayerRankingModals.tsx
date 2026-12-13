@@ -12,6 +12,8 @@ import {
   validatePlayerName,
 } from '../game/playerProfile';
 import { DIFFICULTY_META } from '../game/rpgSystems';
+import { TOTAL_MAPS } from '../game/maps';
+import { TOTAL_CHAPTERS } from '../game/story';
 import type { SaveGameData } from '../game/types';
 
 /* -------------------------------------------------------------------------- */
@@ -269,8 +271,8 @@ export const PlayerIdentityModal: React.FC<PlayerIdentityModalProps> = ({
             <div className="min-w-0 text-xs">
               <div className="font-semibold text-[#fde68a]">Progresso atual preservado</div>
               <div className="text-[11px] text-[#e7d8c5] font-mono-num">
-                Cap. {existingSaveSummary.chapter}/7 · Nv.{returningLevel} ·{' '}
-                {existingSaveSummary.discoveredMaps.length}/20 mapas ·{' '}
+                Cap. {existingSaveSummary.chapter}/{TOTAL_CHAPTERS} · Nv.{returningLevel} ·{' '}
+                {existingSaveSummary.discoveredMaps.length}/{TOTAL_MAPS} mapas ·{' '}
                 {Math.max(existingSaveSummary.stats.bestScore, existingSaveSummary.stats.score)} pts
               </div>
             </div>
@@ -719,7 +721,7 @@ export const RankingModal: React.FC<RankingModalProps> = ({
               </span>
             </div>
             <div className="font-mono-num text-[11px] text-[#e5d5dd]">
-              {myEntry.bestScore} pts · Onda {myEntry.survivalBestWave} · Cap. {myEntry.highestChapter}/7 · Nv.{myEntry.highestLevel}
+              {myEntry.bestScore} pts · Onda {myEntry.survivalBestWave} · Cap. {myEntry.highestChapter}/{TOTAL_CHAPTERS} · Nv.{myEntry.highestLevel}
             </div>
           </div>
         )}
@@ -822,9 +824,9 @@ export const RankingModal: React.FC<RankingModalProps> = ({
                       </div>
                       <div className="text-[11px] text-[#b8abb4] flex flex-wrap gap-x-2 gap-y-0.5 mt-0.5">
                         <span>{charDef.name.split(' ')[0]}</span>
-                        <span className="font-mono-num">Cap. {entry.highestChapter}/7</span>
+                        <span className="font-mono-num">Cap. {entry.highestChapter}/{TOTAL_CHAPTERS}</span>
                         <span className="font-mono-num">Nv.{entry.highestLevel}</span>
-                        <span className="font-mono-num">{entry.mostMapsDiscovered}/20 mapas</span>
+                        <span className="font-mono-num">{entry.mostMapsDiscovered}/{TOTAL_MAPS} mapas</span>
                         <span>{DIFFICULTY_META[entry.difficulty]?.label || 'Normal'}</span>
                         {entry.elapsedSeconds > 0 && (
                           <span className="font-mono-num">{formatDuration(entry.elapsedSeconds)}</span>

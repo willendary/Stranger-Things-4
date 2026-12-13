@@ -2618,6 +2618,7 @@ EXPANSION_MAPS.heart_of_hive.interactables.push(
 );
 
 export const GAME_MAPS = { ...BASE_MAPS, ...EXPANSION_MAPS } as Record<MapId, GameMapDefinition>;
+export const TOTAL_MAPS = Object.keys(GAME_MAPS).length;
 
 export const WORLD_MAP_NODES: Array<{
   id: MapId;

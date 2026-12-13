@@ -1,4 +1,6 @@
 import { CHARACTERS } from './characters';
+import { TOTAL_MAPS } from './maps';
+import { TOTAL_CHAPTERS } from './story';
 import { parseSaveData, serializeSaveData, type MinimalStorage } from './rules';
 import type { CharacterId, GameDifficulty, SaveGameData } from './types';
 
@@ -166,9 +168,9 @@ function sanitizeStoredProfile(raw: unknown): PlayerProfile | null {
     favoriteCharacter: favChar,
     bestScore: safeNum(obj.bestScore),
     lastScore: safeNum(obj.lastScore),
-    highestChapter: safeNum(obj.highestChapter, 1, 7),
+    highestChapter: safeNum(obj.highestChapter, 1, TOTAL_CHAPTERS),
     highestLevel: safeNum(obj.highestLevel, 1, 30),
-    mostMapsDiscovered: safeNum(obj.mostMapsDiscovered, 1, 20),
+    mostMapsDiscovered: safeNum(obj.mostMapsDiscovered, 1, TOTAL_MAPS),
     totalEnemiesDefeated: safeNum(obj.totalEnemiesDefeated),
     survivalBestWave: safeNum(obj.survivalBestWave, 0, 999),
     survivalBestScore: safeNum(obj.survivalBestScore),

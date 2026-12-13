@@ -1354,3 +1354,5 @@ export function computeObjectiveGuidance(
     targetLabel: null,
   };
 }
+
+export const TOTAL_CHAPTERS = Math.max(...buildQuests({}, [], [], []).filter((q) => q.type === 'main').map((q) => q.chapter));

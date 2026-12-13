@@ -31,6 +31,7 @@ import {
   fetchGlobalRankingBoard,
   fetchMyGlobalProfile,
   renameGlobalPlayerProfile,
+  completeGoogleRedirectSignIn,
   signInWithGoogle,
   signOutGoogle,
   syncGlobalRankingFromSave,
@@ -418,6 +419,12 @@ export default function App() {
 
   // Firebase Auth readiness gate + initial Global Ranking load
   useEffect(() => {
+    void (async () => {
+      const redirectResult = await completeGoogleRedirectSignIn();
+      if (redirectResult && !redirectResult.ok) {
+        showNotice(redirectResult.error, 'warning');
+      }
+    })();
     void refreshGlobalRanking();
 
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -1691,7 +1698,7 @@ export default function App() {
 
   return (
     <div
-      className={`relative h-screen w-screen overflow-hidden bg-[#07070c] ${
+      className={`relative h-dvh w-screen overflow-hidden bg-[#07070c] ${
         userPrefs.largeText ? 'a11y-large-text' : ''
       } ${effectiveReducedMotion ? 'a11y-reduced-motion' : ''}`}
     >
@@ -1703,6 +1710,27 @@ export default function App() {
           className="block h-full w-full pixel-canvas"
         />
       </div>
+
+      <button
+        type="button"
+        aria-label="Tela cheia deitado (paisagem)"
+        title="Tela cheia deitado"
+        className="fixed bottom-3 right-3 z-40 min-h-[40px] rounded-md border border-[#3a2c40] bg-black/60 px-3 text-xs font-semibold text-[#f2ece4]"
+        style={{ marginRight: 'env(safe-area-inset-right)', marginBottom: 'env(safe-area-inset-bottom)' }}
+        onClick={async () => {
+          try {
+            await document.documentElement.requestFullscreen?.();
+            const orientation = screen.orientation as ScreenOrientation & {
+              lock?: (o: string) => Promise<void>;
+            };
+            await orientation.lock?.('landscape').catch(() => undefined);
+          } catch {
+            showNotice('Gire o aparelho de lado para jogar em paisagem.', 'info');
+          }
+        }}
+      >
+        ⛶ Deitado
+      </button>
 
       {/* Title Screen */}
       {screenState === 'title' && (

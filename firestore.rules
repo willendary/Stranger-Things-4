@@ -104,9 +104,9 @@ service cloud.firestore {
         data.favoriteCharacter in ['eleven', 'max', 'dustin', 'lucas', 'steve', 'nancy'] &&
         isIntInRange(data.bestScore, 0, 9999999) &&
         isIntInRange(data.lastScore, 0, 9999999) &&
-        isIntInRange(data.highestChapter, 1, 7) &&
+        isIntInRange(data.highestChapter, 1, 14) &&
         isIntInRange(data.highestLevel, 1, 30) &&
-        isIntInRange(data.mostMapsDiscovered, 1, 20) &&
+        isIntInRange(data.mostMapsDiscovered, 1, 34) &&
         isIntInRange(data.totalEnemiesDefeated, 0, 9999999) &&
         isIntInRange(data.survivalBestWave, 0, 999) &&
         isIntInRange(data.survivalBestScore, 0, 9999999) &&

@@ -151,3 +151,22 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Landscape phones (jogar de lado): compact HUD/modals, full-bleed canvas */
+@media (orientation: landscape) and (max-height: 500px) {
+  .safe-pad-hud {
+    padding-top: max(0.375rem, env(safe-area-inset-top));
+    padding-bottom: max(0.375rem, env(safe-area-inset-bottom));
+    padding-left: max(0.75rem, env(safe-area-inset-left));
+    padding-right: max(0.75rem, env(safe-area-inset-right));
+  }
+  .safe-pad-screen {
+    padding-top: max(0.375rem, env(safe-area-inset-top));
+    padding-bottom: max(0.375rem, env(safe-area-inset-bottom));
+    padding-left: max(0.75rem, env(safe-area-inset-left));
+    padding-right: max(0.75rem, env(safe-area-inset-right));
+  }
+  [role='dialog'] > div {
+    max-height: calc(100dvh - 1rem);
+  }
+}
