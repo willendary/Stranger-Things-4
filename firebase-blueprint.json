@@ -1,0 +1,158 @@
+{
+  "entities": {
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Atomic unique username lock keyed by normalized lowercase player nickname key (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the player who owns this unique username."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 20,
+          "pattern": "^[A-Za-zÀ-ÿ0-9 _-]+$",
+          "description": "Formatted public display nickname chosen by the player."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the username was claimed."
+        }
+      },
+      "required": ["uid", "displayName", "createdAt"]
+    },
+    "GlobalRankingEntry": {
+      "title": "GlobalRankingEntry",
+      "description": "Public global Hall of Fame ranking record keyed by Firebase Auth UID (zero PII).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 20,
+          "pattern": "^[A-Za-zÀ-ÿ0-9 _-]+$",
+          "description": "Unique public display nickname of the player."
+        },
+        "nameKey": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 20,
+          "pattern": "^[a-z0-9_\\-]+$",
+          "description": "Normalized lowercase unique key matching /usernames/{nameKey}."
+        },
+        "favoriteCharacter": {
+          "type": "string",
+          "enum": ["eleven", "max", "dustin", "lucas", "steve", "nancy"],
+          "description": "Most recently active hero character."
+        },
+        "bestScore": {
+          "type": "number",
+          "description": "Highest campaign score achieved (0..9999999)."
+        },
+        "lastScore": {
+          "type": "number",
+          "description": "Most recent campaign score (0..9999999)."
+        },
+        "highestChapter": {
+          "type": "number",
+          "description": "Highest campaign chapter reached (1..7)."
+        },
+        "highestLevel": {
+          "type": "number",
+          "description": "Highest hero level reached (1..30)."
+        },
+        "mostMapsDiscovered": {
+          "type": "number",
+          "description": "Maximum number of Hawkins/Upside Down regions discovered (1..20)."
+        },
+        "totalEnemiesDefeated": {
+          "type": "number",
+          "description": "Highest recorded enemy defeats (0..9999999)."
+        },
+        "survivalBestWave": {
+          "type": "number",
+          "description": "Highest Dimension X Survival wave cleared (0..999)."
+        },
+        "survivalBestScore": {
+          "type": "number",
+          "description": "Highest Dimension X Survival score (0..9999999)."
+        },
+        "ngPlusCycle": {
+          "type": "number",
+          "description": "Highest New Game+ cycle reached (0..10)."
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["historia", "normal", "pesadelo"],
+          "description": "Active campaign difficulty."
+        },
+        "vecnaDefeated": {
+          "type": "boolean",
+          "description": "Whether the player has sealed Vecna."
+        },
+        "elapsedSeconds": {
+          "type": "number",
+          "description": "Recorded playtime in seconds (0..99999999)."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Public visibility flag for leaderboard listing (always true)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the player profile was first registered."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest ranking update."
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "nameKey",
+        "favoriteCharacter",
+        "bestScore",
+        "lastScore",
+        "highestChapter",
+        "highestLevel",
+        "mostMapsDiscovered",
+        "totalEnemiesDefeated",
+        "survivalBestWave",
+        "survivalBestScore",
+        "ngPlusCycle",
+        "difficulty",
+        "vecnaDefeated",
+        "elapsedSeconds",
+        "isPublic",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/usernames/{usernameKey}": {
+      "schema": { "$ref": "#/entities/UsernameReservation" },
+      "description": "Global unique username lock collection preventing duplicate nicknames across all players."
+    },
+    "/rankings/{playerId}": {
+      "schema": { "$ref": "#/entities/GlobalRankingEntry" },
+      "description": "Global public leaderboard entries keyed by Firebase Auth UID (contains zero PII)."
+    }
+  }
+}

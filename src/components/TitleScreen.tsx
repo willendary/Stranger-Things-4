@@ -9,9 +9,13 @@ interface TitleScreenProps {
   onSelectChar: (id: CharacterId) => void;
   hasSavedGame: boolean;
   appVersion: string;
+  playerName?: string | null;
+  playerRank?: number | null;
   modalOpen?: boolean;
   onStartNew: () => void;
   onContinue: () => void;
+  onOpenPlayerProfile: () => void;
+  onOpenRanking: () => void;
   onOpenOptions: () => void;
   onOpenCredits: () => void;
   onOpenPrivacy: () => void;
@@ -24,9 +28,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onSelectChar,
   hasSavedGame,
   appVersion,
+  playerName,
+  playerRank,
   modalOpen = false,
   onStartNew,
   onContinue,
+  onOpenPlayerProfile,
+  onOpenRanking,
   onOpenOptions,
   onOpenCredits,
   onOpenPrivacy,
@@ -156,6 +164,41 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </svg>
         </div>
 
+        {/* Active Player Identity Strip */}
+        <div className="mb-3 sm:mb-4 flex items-center justify-between gap-2 rounded-md border border-[#3d2638] bg-[#120d1a]/88 px-3 py-2 text-xs">
+          <div className="min-w-0 flex items-center gap-2">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-[#b8abb4] shrink-0">
+              Jogador
+            </span>
+            <span
+              data-testid="title-player-name"
+              className="font-semibold text-[#f7efe6] truncate"
+            >
+              {playerName || 'Sem identificação'}
+            </span>
+            {playerRank != null && (
+              <span
+                data-testid="title-player-rank"
+                className="font-mono-num text-[11px] font-bold text-[#fde68a] shrink-0"
+              >
+                #{playerRank}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            data-testid="title-switch-player-btn"
+            onClick={() => {
+              synthAudio.unlock();
+              synthAudio.playSfx('menu_select');
+              onOpenPlayerProfile();
+            }}
+            className="min-h-[32px] px-2.5 rounded border border-[#4f344d] bg-[#1b1426] hover:border-[#ef4444] hover:text-white text-[11px] font-semibold text-[#e6dce3] shrink-0 transition-colors"
+          >
+            {playerName ? 'Trocar' : 'Identificar'}
+          </button>
+        </div>
+
         {/* Character Selector Strip */}
         <div className="mb-4 sm:mb-6 [@media(max-height:460px)]:mb-2.5">
           <div className="mb-1.5 flex items-baseline justify-between gap-2 text-xs text-[#c7bdb4] a11y-readable-sm">
@@ -235,8 +278,20 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </button>
           )}
         </div>
-        {/* Secondary Utility Row: Options, Credits & Version */}
+        {/* Secondary Utility Row: Ranking, Options, Credits, Privacy & Version */}
         <div className="mt-3 sm:mt-4 flex flex-wrap items-center gap-2 text-xs text-[#cfc2cb]">
+          <button
+            type="button"
+            data-testid="title-ranking-btn"
+            onClick={() => {
+              synthAudio.unlock();
+              synthAudio.playSfx('menu_select');
+              onOpenRanking();
+            }}
+            className="min-h-[40px] px-3.5 py-1.5 rounded-md border border-[#b45309] bg-[#22150a]/90 hover:border-[#f59e0b] hover:text-white text-[#fde68a] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#fbbf24]"
+          >
+            Ranking
+          </button>
           <button
             type="button"
             onClick={() => {

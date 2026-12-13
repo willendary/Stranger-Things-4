@@ -36,6 +36,9 @@ export const ALL_LOCAL_STORAGE_KEYS = [
   SAVE_BACKUP_STORAGE_KEY,
   PREFERENCES_STORAGE_KEY,
   GRAPHICS_QUALITY_STORAGE_KEY,
+  'stranger_things_upside_down_players_v1',
+  'stranger_things_upside_down_active_player_v1',
+  'stranger_things_upside_down_player_saves_v1',
 ] as const;
 
 const DANGEROUS_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -1068,10 +1071,26 @@ export function parseSaveData(raw: string): SaveGameData | null {
 
     const incomingStats = parsed.stats && typeof parsed.stats === 'object' ? parsed.stats : undefined;
 
+    const safePlayerId =
+      typeof parsed.playerId === 'string' &&
+      parsed.playerId.trim().length > 0 &&
+      parsed.playerId.trim().length <= 80 &&
+      !DANGEROUS_OBJECT_KEYS.has(parsed.playerId.trim())
+        ? parsed.playerId.trim()
+        : undefined;
+    const safePlayerName =
+      typeof parsed.playerName === 'string' &&
+      parsed.playerName.trim().length >= 3 &&
+      parsed.playerName.trim().length <= 20
+        ? parsed.playerName.trim().replace(/\s+/g, ' ')
+        : undefined;
+
     return {
       ...base,
       version: SAVE_VERSION,
       savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : base.savedAt,
+      ...(safePlayerId ? { playerId: safePlayerId } : {}),
+      ...(safePlayerName ? { playerName: safePlayerName } : {}),
       activeCharacter: parsed.activeCharacter,
       currentMap: parsed.currentMap,
       playerX: safeX,

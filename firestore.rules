@@ -1,0 +1,235 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUsernameKey(key) {
+      return key is string && key.size() >= 3 && key.size() <= 20 && key.matches('^[a-z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isIntInRange(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
+    }
+
+    // --- Entity Validation Blueprints (synchronized with firebase-blueprint.json) ---
+    function isValidUsernameDoc(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        data.displayName is string &&
+        data.displayName.size() >= 3 &&
+        data.displayName.size() <= 20 &&
+        data.displayName.matches('^[A-Za-zÀ-ÿ0-9 _-]+$') &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidRankingDoc(data) {
+      return data.keys().hasAll([
+          'uid',
+          'name',
+          'nameKey',
+          'favoriteCharacter',
+          'bestScore',
+          'lastScore',
+          'highestChapter',
+          'highestLevel',
+          'mostMapsDiscovered',
+          'totalEnemiesDefeated',
+          'survivalBestWave',
+          'survivalBestScore',
+          'ngPlusCycle',
+          'difficulty',
+          'vecnaDefeated',
+          'elapsedSeconds',
+          'isPublic',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'name',
+          'nameKey',
+          'favoriteCharacter',
+          'bestScore',
+          'lastScore',
+          'highestChapter',
+          'highestLevel',
+          'mostMapsDiscovered',
+          'totalEnemiesDefeated',
+          'survivalBestWave',
+          'survivalBestScore',
+          'ngPlusCycle',
+          'difficulty',
+          'vecnaDefeated',
+          'elapsedSeconds',
+          'isPublic',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        data.name is string &&
+        data.name.size() >= 3 &&
+        data.name.size() <= 20 &&
+        data.name.matches('^[A-Za-zÀ-ÿ0-9 _-]+$') &&
+        isValidUsernameKey(data.nameKey) &&
+        data.favoriteCharacter is string &&
+        data.favoriteCharacter.size() <= 16 &&
+        data.favoriteCharacter in ['eleven', 'max', 'dustin', 'lucas', 'steve', 'nancy'] &&
+        isIntInRange(data.bestScore, 0, 9999999) &&
+        isIntInRange(data.lastScore, 0, 9999999) &&
+        isIntInRange(data.highestChapter, 1, 7) &&
+        isIntInRange(data.highestLevel, 1, 30) &&
+        isIntInRange(data.mostMapsDiscovered, 1, 20) &&
+        isIntInRange(data.totalEnemiesDefeated, 0, 9999999) &&
+        isIntInRange(data.survivalBestWave, 0, 999) &&
+        isIntInRange(data.survivalBestScore, 0, 9999999) &&
+        isIntInRange(data.ngPlusCycle, 0, 10) &&
+        data.difficulty is string &&
+        data.difficulty.size() <= 16 &&
+        data.difficulty in ['historia', 'normal', 'pesadelo'] &&
+        data.vecnaDefeated is bool &&
+        isIntInRange(data.elapsedSeconds, 0, 99999999) &&
+        data.isPublic is bool &&
+        data.isPublic == true &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Collection 1: /usernames/{usernameKey} (Atomic Unique Nickname Lock) ---
+    match /usernames/{usernameKey} {
+      // Single-document availability lookup only (zero PII, no list scraping)
+      allow get: if isSignedIn() && isValidUsernameKey(usernameKey);
+      allow list: if false;
+
+      // Atomic reservation: must simultaneously create/update owner's /rankings/{uid} pointing to usernameKey
+      allow create: if isVerifiedUser() &&
+        isValidUsernameKey(usernameKey) &&
+        isValidUsernameDoc(incoming()) &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/rankings/$(request.auth.uid)) &&
+        getAfter(/databases/$(database)/documents/rankings/$(request.auth.uid)).data.nameKey == usernameKey;
+
+      // Immutable reservation (rename to a new key = atomic delete old + create new in same batch)
+      allow update: if false;
+
+      // Atomic release: only owner, and only if ranking doc is deleted or switched to a different nameKey
+      allow delete: if isVerifiedUser() &&
+        isValidUsernameKey(usernameKey) &&
+        existing().uid == request.auth.uid &&
+        (
+          !existsAfter(/databases/$(database)/documents/rankings/$(request.auth.uid)) ||
+          getAfter(/databases/$(database)/documents/rankings/$(request.auth.uid)).data.nameKey != usernameKey
+        );
+    }
+
+    // --- Collection 2: /rankings/{playerId} (Public Global Leaderboard, zero PII) ---
+    match /rankings/{playerId} {
+      // Public leaderboard read (strictly gated on explicit isPublic == true; owner can probe own non-existent doc)
+      allow get: if isValidId(playerId) && (
+        resource == null
+          ? (isSignedIn() && playerId == request.auth.uid)
+          : existing().isPublic == true
+      );
+      allow list: if existing().isPublic == true;
+
+      // Create: owner only, verified email, atomic username lock guaranteed
+      allow create: if isVerifiedUser() &&
+        isValidId(playerId) &&
+        playerId == request.auth.uid &&
+        isValidRankingDoc(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/usernames/$(incoming().nameKey)) &&
+        getAfter(/databases/$(database)/documents/usernames/$(incoming().nameKey)).data.uid == request.auth.uid;
+
+      // Update: auth + static validation before relational lookups, immutable uid & createdAt, action-based allowlists
+      allow update: if isVerifiedUser() &&
+        isValidId(playerId) &&
+        playerId == request.auth.uid &&
+        isValidRankingDoc(incoming()) &&
+        existing().uid == request.auth.uid &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action 1: Sync gameplay stats (nickname unchanged)
+          (
+            incoming().name == existing().name &&
+            incoming().nameKey == existing().nameKey &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'favoriteCharacter',
+              'bestScore',
+              'lastScore',
+              'highestChapter',
+              'highestLevel',
+              'mostMapsDiscovered',
+              'totalEnemiesDefeated',
+              'survivalBestWave',
+              'survivalBestScore',
+              'ngPlusCycle',
+              'difficulty',
+              'vecnaDefeated',
+              'elapsedSeconds',
+              'updatedAt'
+            ])
+          ) ||
+          // Action 2: Rename player to a new unique nameKey (atomically swap username lock)
+          (
+            incoming().nameKey != existing().nameKey &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name',
+              'nameKey',
+              'updatedAt'
+            ]) &&
+            existsAfter(/databases/$(database)/documents/usernames/$(incoming().nameKey)) &&
+            getAfter(/databases/$(database)/documents/usernames/$(incoming().nameKey)).data.uid == request.auth.uid &&
+            !existsAfter(/databases/$(database)/documents/usernames/$(existing().nameKey))
+          ) ||
+          // Action 3: Adjust display capitalization while keeping the same owned nameKey
+          (
+            incoming().nameKey == existing().nameKey &&
+            incoming().name != existing().name &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name',
+              'updatedAt'
+            ]) &&
+            get(/databases/$(database)/documents/usernames/$(existing().nameKey)).data.uid == request.auth.uid
+          )
+        );
+
+      // Delete: owner only, must atomically release username lock too
+      allow delete: if isVerifiedUser() &&
+        isValidId(playerId) &&
+        playerId == request.auth.uid &&
+        existing().uid == request.auth.uid &&
+        !existsAfter(/databases/$(database)/documents/usernames/$(existing().nameKey));
+    }
+  }
+}

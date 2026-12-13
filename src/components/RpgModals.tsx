@@ -1370,6 +1370,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 interface PauseModalProps {
   save: SaveGameData;
   appVersion: string;
+  playerName?: string | null;
+  playerRank?: number | null;
   graphicsQuality: GraphicsQuality;
   preferences: UserPreferences;
   effectiveReducedMotion: boolean;
@@ -1380,6 +1382,7 @@ interface PauseModalProps {
   onToggleGraphicsQuality: () => void;
   onChangeDifficulty?: (difficulty: GameDifficulty) => void;
   onCheckUpdates: () => void;
+  onOpenRanking?: () => void;
   onOpenCredits: () => void;
   onOpenPrivacy: () => void;
   onResume: () => void;
@@ -1892,6 +1895,8 @@ export const PrivacyModal: React.FC<PrivacyModalProps> = ({
 export const PauseModal: React.FC<PauseModalProps> = ({
   save,
   appVersion,
+  playerName,
+  playerRank,
   graphicsQuality,
   preferences,
   effectiveReducedMotion,
@@ -1902,6 +1907,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   onToggleGraphicsQuality,
   onChangeDifficulty,
   onCheckUpdates,
+  onOpenRanking,
   onOpenCredits,
   onOpenPrivacy,
   onResume,
@@ -1958,10 +1964,17 @@ export const PauseModal: React.FC<PauseModalProps> = ({
         <h2 className="font-display text-2xl font-bold text-[#f7efe6] text-center mb-1">
           Pausado
         </h2>
-        <p className="text-xs text-[#b8abb4] text-center mb-4 a11y-readable-sm">
+        <p className="text-xs text-[#b8abb4] text-center mb-1 a11y-readable-sm">
           {GAME_MAPS[save.currentMap].name} · Capítulo {save.chapter} ·{' '}
           <span className="font-mono-num text-[#d8cbd3]">v{appVersion}</span>
         </p>
+        {playerName && (
+          <p className="text-[11px] text-[#fde68a] text-center mb-4 font-semibold">
+            Jogador: {playerName}
+            {playerRank != null ? ` · #${playerRank} no Ranking` : ''}
+          </p>
+        )}
+        {!playerName && <div className="mb-3" />}
 
         <div className="grid grid-cols-3 gap-2 mb-4 text-center">
           <div className="rounded bg-[#171220] border border-[#2c2234] py-2">
@@ -2114,7 +2127,16 @@ export const PauseModal: React.FC<PauseModalProps> = ({
               Reiniciar Campanha
             </button>
           )}
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-4 gap-1">
+            {onOpenRanking && (
+              <button
+                type="button"
+                onClick={onOpenRanking}
+                className="min-h-[44px] w-full rounded-md text-xs font-semibold text-[#fde68a] hover:text-white"
+              >
+                Ranking
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenCredits}
@@ -2134,7 +2156,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
               onClick={onReturnTitle}
               className="min-h-[44px] w-full rounded-md text-xs font-medium text-[#b8abb4] hover:text-white"
             >
-              Menu Principal
+              Menu
             </button>
           </div>
         </div>
@@ -2145,6 +2167,9 @@ export const PauseModal: React.FC<PauseModalProps> = ({
 
 interface GameOverModalProps {
   summary: RunSummarySnapshot;
+  playerName?: string | null;
+  playerRank?: number | null;
+  onOpenRanking?: () => void;
   onRetry: () => void;
   onStartNewGamePlus?: () => void;
   onReturnTitle: () => void;
@@ -2152,6 +2177,9 @@ interface GameOverModalProps {
 
 export const GameOverModal: React.FC<GameOverModalProps> = ({
   summary,
+  playerName,
+  playerRank,
+  onOpenRanking,
   onRetry,
   onStartNewGamePlus,
   onReturnTitle,
@@ -2160,6 +2188,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   const mins = Math.floor(summary.elapsedSeconds / 60);
   const secs = summary.elapsedSeconds % 60;
   const timeFmt = `${mins}m ${String(secs).padStart(2, '0')}s`;
+  const resolvedPlayer = playerName || summary.playerName;
 
   return (
     <div
@@ -2182,11 +2211,17 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
         >
           {isVictory ? 'Hawkins Foi Salva!' : 'Consumido Pelo Mundo Invertido'}
         </h2>
-        <p className="text-xs text-[#c7b9c2] text-center mb-5">
+        <p className="text-xs text-[#c7b9c2] text-center mb-2">
           {isVictory
             ? 'Vecna caiu e a grande fenda sob a Casa Creel foi selada.'
             : `${summary.characterName} (Nv.${summary.characterLevel}) tombou no Capítulo ${summary.chapterReached}.`}
         </p>
+        {resolvedPlayer && (
+          <p className="text-xs font-semibold text-[#fde68a] text-center mb-4">
+            Jogador: {resolvedPlayer}
+            {playerRank != null ? ` · Posição #${playerRank} no Ranking` : ''}
+          </p>
+        )}
 
         <div className="grid grid-cols-3 gap-2.5 mb-5 text-center">
           <div className="rounded bg-[#181220] border border-[#2d2236] py-2.5 px-1">
@@ -2229,6 +2264,15 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
           >
             {isVictory ? 'Jogar Novamente' : 'Tentar Novamente no Checkpoint'}
           </button>
+          {onOpenRanking && (
+            <button
+              type="button"
+              onClick={onOpenRanking}
+              className="min-h-[44px] w-full rounded-md border border-[#b45309] bg-[#22150a] hover:bg-[#311e0d] text-xs font-semibold text-[#fde68a]"
+            >
+              Ver Ranking de Hawkins
+            </button>
+          )}
           <button
             type="button"
             onClick={onReturnTitle}

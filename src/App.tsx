@@ -12,6 +12,7 @@ import {
   PrivacyModal,
   WorldMapModal,
 } from './components/RpgModals';
+import { PlayerIdentityModal, RankingModal } from './components/PlayerRankingModals';
 import { TitleScreen } from './components/TitleScreen';
 import { UpdateModal } from './components/UpdateModal';
 import { synthAudio } from './game/audio';
@@ -21,9 +22,31 @@ import {
   getAppVersion,
   getConfiguredGitHubRepo,
 } from './game/updater';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import { CHARACTERS } from './game/characters';
 import { type HudSnapshot, StrangerThingsEngine } from './game/engine';
+import {
+  auth,
+  claimGlobalPlayerProfile,
+  fetchGlobalRankingBoard,
+  fetchMyGlobalProfile,
+  renameGlobalPlayerProfile,
+  signInWithGoogle,
+  signOutGoogle,
+  syncGlobalRankingFromSave,
+} from './game/firebase';
 import { GAME_MAPS } from './game/maps';
+import {
+  getPlayerPersonalSave,
+  getPlayerRankPosition,
+  type PlayerProfile,
+  registerNewPlayer,
+  renamePlayerProfile,
+  resolveStartupPlayerState,
+  savePlayerPersonalSave,
+  setActivePlayerId,
+  syncPlayerProfileFromSave,
+} from './game/playerProfile';
 import {
   addItemToInventory,
   canConsumeItemEffectively,
@@ -38,6 +61,7 @@ import {
   switchActiveCharacterPreservingVitality,
   type StoredSaveLoadResult,
   unlockSkillNode,
+  writeStoredSaveSafely,
 } from './game/rules';
 import {
   claimHuntingContract,
@@ -90,6 +114,7 @@ type ActiveOverlay =
 export default function App() {
   const initialLoad = useRef<StoredSaveLoadResult>(readStoredSaveWithRecovery());
   const initialStored = initialLoad.current.save;
+  const initialPlayer = useRef(resolveStartupPlayerState(initialStored));
   const autostart =
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).get('autostart') === '1';
@@ -102,6 +127,30 @@ export default function App() {
     () => initialStored || createNewSaveData('eleven')
   );
   const [hasSavedGame, setHasSavedGame] = useState<boolean>(Boolean(initialStored));
+  const [playerProfiles, setPlayerProfiles] = useState<PlayerProfile[]>(
+    () => initialPlayer.current.profiles
+  );
+  const [activePlayer, setActivePlayer] = useState<PlayerProfile | null>(
+    () => initialPlayer.current.activeProfile
+  );
+  const [playerModalMode, setPlayerModalMode] = useState<
+    null | 'mandatory_new' | 'mandatory_returning' | 'manage'
+  >(() =>
+    !autostart && initialPlayer.current.needsIdentification
+      ? initialPlayer.current.isReturningUnnamedPlayer
+        ? 'mandatory_returning'
+        : 'mandatory_new'
+      : null
+  );
+  const [pendingStartAction, setPendingStartAction] = useState<
+    null | { type: 'continue' } | { type: 'new'; charId?: CharacterId }
+  >(null);
+  const [showRankingModal, setShowRankingModal] = useState<boolean>(false);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [globalRankings, setGlobalRankings] = useState<PlayerProfile[]>([]);
+  const [isGlobalOnline, setIsGlobalOnline] = useState<boolean>(false);
+  const [rankingLoading, setRankingLoading] = useState<boolean>(false);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [overlay, setOverlay] = useState<ActiveOverlay>(null);
   const [notice, setNotice] = useState<{ text: string; tone: 'info' | 'warning' | 'success' } | null>(
@@ -128,6 +177,8 @@ export default function App() {
     userPrefs.reducedMotion,
     systemReducedMotion
   );
+  const displayedRankingProfiles = isGlobalOnline ? globalRankings : playerProfiles;
+  const activePlayerRank = getPlayerRankPosition(displayedRankingProfiles, activePlayer?.id, 'score');
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<StrangerThingsEngine | null>(null);
@@ -137,10 +188,16 @@ export default function App() {
   const screenStateRef = useRef<GameScreenState>(screenState);
   const overlayRef = useRef<ActiveOverlay>(overlay);
   const visualCuesEnabledRef = useRef<boolean>(userPrefs.visualCues);
+  const activePlayerRef = useRef<PlayerProfile | null>(activePlayer);
+  const firebaseUserRef = useRef<User | null>(firebaseUser);
+  const globalSyncTimerRef = useRef<number | null>(null);
+  const latestPendingGlobalSaveRef = useRef<SaveGameData | null>(null);
 
   screenStateRef.current = screenState;
   overlayRef.current = overlay;
   visualCuesEnabledRef.current = userPrefs.visualCues;
+  activePlayerRef.current = activePlayer;
+  firebaseUserRef.current = firebaseUser;
 
   // Mirror game state to document.body.dataset.state
   useEffect(() => {
@@ -296,7 +353,127 @@ export default function App() {
       if (soundCueTimerRef.current !== null) {
         window.clearTimeout(soundCueTimerRef.current);
       }
+      if (globalSyncTimerRef.current !== null) {
+        window.clearTimeout(globalSyncTimerRef.current);
+      }
     };
+  }, []);
+
+  const refreshGlobalRanking = useCallback(async () => {
+    setRankingLoading(true);
+    try {
+      const board = await fetchGlobalRankingBoard(100);
+      setGlobalRankings(board);
+      setIsGlobalOnline(true);
+    } catch {
+      setIsGlobalOnline(false);
+    } finally {
+      setRankingLoading(false);
+    }
+  }, []);
+
+  const flushGlobalRankingSync = useCallback(async (saveSnap: SaveGameData) => {
+    const user = firebaseUserRef.current;
+    const cur = activePlayerRef.current;
+    if (!user || !cur || cur.id !== user.uid) return;
+    try {
+      const updated = await syncGlobalRankingFromSave(user.uid, cur, saveSnap);
+      if (updated !== cur) {
+        setActivePlayer(updated);
+        activePlayerRef.current = updated;
+        setGlobalRankings((prev) => {
+          const exists = prev.some((p) => p.id === updated.id);
+          return exists ? prev.map((p) => (p.id === updated.id ? updated : p)) : [...prev, updated];
+        });
+      }
+    } catch {
+      // Keep local save safe; error already structured & logged by handleFirestoreError
+    }
+  }, []);
+
+  const scheduleGlobalRankingSync = useCallback(
+    (saveSnap: SaveGameData, immediate = false) => {
+      const user = firebaseUserRef.current;
+      const cur = activePlayerRef.current;
+      if (!user || !cur || cur.id !== user.uid) return;
+      latestPendingGlobalSaveRef.current = saveSnap;
+      if (globalSyncTimerRef.current !== null) {
+        window.clearTimeout(globalSyncTimerRef.current);
+        globalSyncTimerRef.current = null;
+      }
+      if (immediate) {
+        void flushGlobalRankingSync(saveSnap);
+        return;
+      }
+      // Quota-safe debounce (>= 10s during gameplay; never writes on game ticks)
+      globalSyncTimerRef.current = window.setTimeout(() => {
+        globalSyncTimerRef.current = null;
+        if (latestPendingGlobalSaveRef.current) {
+          void flushGlobalRankingSync(latestPendingGlobalSaveRef.current);
+        }
+      }, 10000);
+    },
+    [flushGlobalRankingSync]
+  );
+
+  // Firebase Auth readiness gate + initial Global Ranking load
+  useEffect(() => {
+    void refreshGlobalRanking();
+
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      setFirebaseUser(user);
+      firebaseUserRef.current = user;
+      setAuthReady(true);
+
+      if (!user) return;
+
+      try {
+        const globalProfile = await fetchMyGlobalProfile(user.uid);
+        if (globalProfile) {
+          setActivePlayer(globalProfile);
+          activePlayerRef.current = globalProfile;
+          setGlobalRankings((prev) => {
+            const exists = prev.some((p) => p.id === globalProfile.id);
+            return exists
+              ? prev.map((p) => (p.id === globalProfile.id ? globalProfile : p))
+              : [...prev, globalProfile];
+          });
+          setIsGlobalOnline(true);
+
+          const hasLocalSave = Boolean(readStoredSaveWithRecovery().save);
+          // Link current local save to this authenticated global profile (preserving returning progress!)
+          const currentSnap = engineRef.current?.getSaveSnapshot() || saveData;
+          const linkedSave: SaveGameData = {
+            ...currentSnap,
+            playerId: globalProfile.id,
+            playerName: globalProfile.name,
+            stats: {
+              ...currentSnap.stats,
+              bestScore: Math.max(currentSnap.stats.bestScore, globalProfile.bestScore),
+            },
+          };
+          setSaveData(linkedSave);
+          engineRef.current?.applySave(linkedSave, false);
+          if (hasLocalSave) {
+            writeStoredSaveSafely(linkedSave);
+            void flushGlobalRankingSync(linkedSave);
+          }
+
+          setPlayerModalMode((prev) =>
+            prev === 'mandatory_new' || prev === 'mandatory_returning' ? null : prev
+          );
+        } else if (!autostart) {
+          // Signed in with Google, but has not chosen a globally unique nickname yet!
+          const hasLocalSave = Boolean(readStoredSaveWithRecovery().save);
+          setPlayerModalMode(hasLocalSave ? 'mandatory_returning' : 'mandatory_new');
+        }
+      } catch {
+        // Offline or transient read failure; user can still play locally or retry
+      }
+    });
+
+    return () => unsubscribe();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Mount Canvas & Simulation Engine ONCE (decoupled from React HUD re-renders)
@@ -321,13 +498,58 @@ export default function App() {
       onNotice: (msg, tone) => showNotice(msg, tone || 'info'),
       onSoundCue: (event) => showSoundCue(event),
       onSaveChanged: (updated) => {
-        setSaveData(updated);
+        const curPlayer = activePlayerRef.current;
+        const bound: SaveGameData = curPlayer
+          ? { ...updated, playerId: curPlayer.id, playerName: curPlayer.name }
+          : updated;
+        setSaveData(bound);
         setHasSavedGame(true);
+        if (curPlayer) {
+          if (firebaseUserRef.current && curPlayer.id === firebaseUserRef.current.uid) {
+            scheduleGlobalRankingSync(bound, false);
+          } else {
+            const refreshed = syncPlayerProfileFromSave(bound);
+            setPlayerProfiles(refreshed);
+            const match = refreshed.find((p) => p.id === curPlayer.id);
+            if (match) {
+              setActivePlayer(match);
+              activePlayerRef.current = match;
+            }
+          }
+        }
       },
       onGameOver: (summary) => {
         engine.setPaused(true);
         setOverlay(null);
-        setRunSummary(summary);
+        const curPlayer = activePlayerRef.current;
+        const snap = engine.getSaveSnapshot();
+        if (curPlayer) {
+          const bound: SaveGameData = {
+            ...snap,
+            playerId: curPlayer.id,
+            playerName: curPlayer.name,
+            stats: {
+              ...snap.stats,
+              score: Math.max(snap.stats.score, summary.score),
+              bestScore: Math.max(snap.stats.bestScore, summary.bestScore, summary.score),
+            },
+          };
+          if (firebaseUserRef.current && curPlayer.id === firebaseUserRef.current.uid) {
+            scheduleGlobalRankingSync(bound, true);
+          } else {
+            const refreshed = syncPlayerProfileFromSave(bound);
+            setPlayerProfiles(refreshed);
+            const match = refreshed.find((p) => p.id === curPlayer.id);
+            if (match) {
+              setActivePlayer(match);
+              activePlayerRef.current = match;
+            }
+          }
+        }
+        setRunSummary({
+          ...summary,
+          playerName: curPlayer?.name || summary.playerName,
+        });
         setScreenState('gameover');
       },
       onPauseRequest: () => {
@@ -429,38 +651,213 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const enterPlaying = useCallback((nextSave: SaveGameData, reloadMap: boolean) => {
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
-    }
-    synthAudio.unlock();
-    setSaveData(nextSave);
-    setOverlay(null);
-    setRunSummary(null);
-    document.body.dataset.state = 'playing';
-    setScreenState('playing');
-    const engine = engineRef.current;
-    if (engine) {
-      engine.applySave(nextSave, reloadMap);
-      engine.setTitleMode(false);
-      engine.setPaused(false);
-      engine.persistAutoSave();
-    }
+  const syncActivePlayerRanking = useCallback(
+    (nextSave: SaveGameData) => {
+      const curPlayer = activePlayerRef.current;
+      if (!curPlayer) return;
+      const bound: SaveGameData = {
+        ...nextSave,
+        playerId: curPlayer.id,
+        playerName: curPlayer.name,
+      };
+      if (firebaseUserRef.current && curPlayer.id === firebaseUserRef.current.uid) {
+        scheduleGlobalRankingSync(bound, true);
+        return;
+      }
+      const refreshed = syncPlayerProfileFromSave(bound);
+      setPlayerProfiles(refreshed);
+      const match = refreshed.find((p) => p.id === curPlayer.id);
+      if (match) {
+        setActivePlayer(match);
+        activePlayerRef.current = match;
+      }
+    },
+    [scheduleGlobalRankingSync]
+  );
+
+  const enterPlaying = useCallback(
+    (nextSave: SaveGameData, reloadMap: boolean) => {
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      synthAudio.unlock();
+      const curPlayer = activePlayerRef.current;
+      const boundSave: SaveGameData = curPlayer
+        ? { ...nextSave, playerId: curPlayer.id, playerName: curPlayer.name }
+        : nextSave;
+      setSaveData(boundSave);
+      setOverlay(null);
+      setRunSummary(null);
+      document.body.dataset.state = 'playing';
+      setScreenState('playing');
+      const engine = engineRef.current;
+      if (engine) {
+        engine.applySave(boundSave, reloadMap);
+        engine.setTitleMode(false);
+        engine.setPaused(false);
+        engine.persistAutoSave();
+      }
+      syncActivePlayerRanking(boundSave);
+    },
+    [syncActivePlayerRanking]
+  );
+
+  const handleSignInGoogle = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    const res = await signInWithGoogle();
+    if (!res.ok) return { ok: false, error: res.error };
+    return { ok: true };
   }, []);
+
+  const handleSignOutGoogle = useCallback(async () => {
+    await signOutGoogle();
+    setFirebaseUser(null);
+    firebaseUserRef.current = null;
+    setActivePlayer(null);
+    activePlayerRef.current = null;
+    setPlayerModalMode(hasSavedGame ? 'mandatory_returning' : 'mandatory_new');
+    showNotice('Conta Google desconectada.', 'info');
+  }, [hasSavedGame, showNotice]);
+
+  const handleClaimGlobalName = useCallback(
+    async (rawName: string): Promise<{ ok: boolean; error?: string }> => {
+      const user = firebaseUserRef.current;
+      if (!user) return { ok: false, error: 'Entre com sua conta Google primeiro.' };
+
+      const migratingUnnamedSave =
+        playerModalMode === 'mandatory_returning' || hasSavedGame;
+      const currentSnap = migratingUnnamedSave
+        ? engineRef.current?.getSaveSnapshot() || saveData
+        : null;
+
+      try {
+        const res = await claimGlobalPlayerProfile(user.uid, rawName, currentSnap);
+        if (!res.ok) return { ok: false, error: res.error };
+
+        const baseSave = currentSnap || createNewSaveData(selectedTitleChar);
+        const linkedSave: SaveGameData = {
+          ...baseSave,
+          playerId: res.profile.id,
+          playerName: res.profile.name,
+        };
+
+        if (currentSnap) {
+          writeStoredSaveSafely(linkedSave);
+          setHasSavedGame(true);
+        }
+        setSaveData(linkedSave);
+        setActivePlayer(res.profile);
+        activePlayerRef.current = res.profile;
+        engineRef.current?.applySave(linkedSave, false);
+        setPlayerModalMode(null);
+        setGlobalRankings((prev) => {
+          const exists = prev.some((p) => p.id === res.profile.id);
+          return exists
+            ? prev.map((p) => (p.id === res.profile.id ? res.profile : p))
+            : [...prev, res.profile];
+        });
+        setIsGlobalOnline(true);
+        showNotice(`Apelido global “${res.profile.name}” registrado no Ranking!`, 'success');
+        void refreshGlobalRanking();
+
+        const queued = pendingStartAction;
+        setPendingStartAction(null);
+        if (queued?.type === 'continue') {
+          enterPlaying(linkedSave, true);
+        } else if (queued?.type === 'new') {
+          const fresh = createNewSaveData(queued.charId || selectedTitleChar);
+          fresh.playerId = res.profile.id;
+          fresh.playerName = res.profile.name;
+          fresh.stats.bestScore = res.profile.bestScore;
+          enterPlaying(fresh, true);
+        }
+        return { ok: true };
+      } catch {
+        return {
+          ok: false,
+          error: 'Erro ao salvar no Ranking Global. Verifique sua conexão e tente novamente.',
+        };
+      }
+    },
+    [
+      enterPlaying,
+      hasSavedGame,
+      pendingStartAction,
+      playerModalMode,
+      refreshGlobalRanking,
+      saveData,
+      selectedTitleChar,
+      showNotice,
+    ]
+  );
+
+  const handleRenameGlobalName = useCallback(
+    async (newRawName: string): Promise<{ ok: boolean; error?: string }> => {
+      const user = firebaseUserRef.current;
+      const cur = activePlayerRef.current;
+      if (!user || !cur) return { ok: false, error: 'Sessão Google não encontrada.' };
+      try {
+        const res = await renameGlobalPlayerProfile(user.uid, cur, newRawName);
+        if (!res.ok) return { ok: false, error: res.error };
+
+        const currentSnap = engineRef.current?.getSaveSnapshot() || saveData;
+        const renamedSave: SaveGameData = {
+          ...currentSnap,
+          playerId: res.profile.id,
+          playerName: res.profile.name,
+        };
+        if (hasSavedGame) {
+          writeStoredSaveSafely(renamedSave);
+        }
+        setSaveData(renamedSave);
+        setActivePlayer(res.profile);
+        activePlayerRef.current = res.profile;
+        engineRef.current?.applySave(renamedSave, false);
+        setGlobalRankings((prev) =>
+          prev.map((p) => (p.id === res.profile.id ? res.profile : p))
+        );
+        setPlayerModalMode(null);
+        showNotice(`Apelido global atualizado para “${res.profile.name}”!`, 'success');
+        void refreshGlobalRanking();
+        return { ok: true };
+      } catch {
+        return {
+          ok: false,
+          error: 'Não foi possível renomear no Ranking Global. Tente novamente.',
+        };
+      }
+    },
+    [hasSavedGame, refreshGlobalRanking, saveData, showNotice]
+  );
 
   const handleStartNew = useCallback(
     (charOverride?: CharacterId) => {
+      if (!activePlayerRef.current) {
+        setPendingStartAction({ type: 'new', charId: charOverride || selectedTitleChar });
+        setPlayerModalMode(hasSavedGame ? 'mandatory_returning' : 'mandatory_new');
+        return;
+      }
       const prevSnap = engineRef.current?.getSaveSnapshot() || saveData;
-      const preservedBestScore = Math.max(prevSnap.stats.bestScore, prevSnap.stats.score);
+      const preservedBestScore = Math.max(
+        prevSnap.stats.bestScore,
+        prevSnap.stats.score,
+        activePlayerRef.current.bestScore
+      );
       const fresh = createNewSaveData(charOverride || selectedTitleChar);
+      fresh.playerId = activePlayerRef.current.id;
+      fresh.playerName = activePlayerRef.current.name;
       fresh.stats.bestScore = preservedBestScore;
       enterPlaying(fresh, true);
       showNotice('Capítulo 1 iniciado — Fale com Robin Buckley na Praça de Hawkins.', 'info');
     },
-    [enterPlaying, saveData, selectedTitleChar, showNotice]
+    [enterPlaying, hasSavedGame, saveData, selectedTitleChar, showNotice]
   );
 
   const handleContinue = useCallback(() => {
+    if (!activePlayerRef.current) {
+      setPendingStartAction({ type: 'continue' });
+      setPlayerModalMode(hasSavedGame ? 'mandatory_returning' : 'mandatory_new');
+      return;
+    }
     const result = readStoredSaveWithRecovery();
     if (result.restoredFromBackup && result.save) {
       enterPlaying(result.save, true);
@@ -472,6 +869,8 @@ export default function App() {
     }
     if (result.recoveredFromCorruption) {
       const fresh = createNewSaveData(selectedTitleChar);
+      fresh.playerId = activePlayerRef.current.id;
+      fresh.playerName = activePlayerRef.current.name;
       setHasSavedGame(false);
       enterPlaying(fresh, true);
       showNotice(
@@ -483,7 +882,167 @@ export default function App() {
     const loaded = result.save || saveData;
     enterPlaying(loaded, true);
     showNotice(`Campanha retomada em ${GAME_MAPS[loaded.currentMap].name}.`, 'info');
-  }, [enterPlaying, saveData, selectedTitleChar, showNotice]);
+  }, [enterPlaying, hasSavedGame, saveData, selectedTitleChar, showNotice]);
+
+  const handleRegisterPlayer = useCallback(
+    (rawName: string): { ok: boolean; error?: string } => {
+      const migratingUnnamedSave =
+        playerModalMode === 'mandatory_returning' || (hasSavedGame && !activePlayerRef.current);
+
+      if (migratingUnnamedSave) {
+        const currentSnap = engineRef.current?.getSaveSnapshot() || saveData;
+        const res = registerNewPlayer(rawName, currentSnap);
+        if (!res.ok) return { ok: false, error: res.error };
+
+        const linkedSave: SaveGameData = {
+          ...currentSnap,
+          playerId: res.profile.id,
+          playerName: res.profile.name,
+        };
+        writeStoredSaveSafely(linkedSave);
+        savePlayerPersonalSave(res.profile.id, linkedSave);
+        setSaveData(linkedSave);
+        setHasSavedGame(true);
+        setPlayerProfiles(res.profiles);
+        setActivePlayer(res.profile);
+        activePlayerRef.current = res.profile;
+        engineRef.current?.applySave(linkedSave, false);
+        setPlayerModalMode(null);
+        showNotice(`Campanha vinculada ao jogador ${res.profile.name}!`, 'success');
+
+        const queued = pendingStartAction;
+        setPendingStartAction(null);
+        if (queued?.type === 'continue') {
+          enterPlaying(linkedSave, true);
+        } else if (queued?.type === 'new') {
+          const fresh = createNewSaveData(queued.charId || selectedTitleChar);
+          fresh.playerId = res.profile.id;
+          fresh.playerName = res.profile.name;
+          fresh.stats.bestScore = res.profile.bestScore;
+          enterPlaying(fresh, true);
+        }
+        return { ok: true };
+      }
+
+      // Preserve outgoing active player's personal save before creating another player
+      if (activePlayerRef.current && hasSavedGame) {
+        const outgoingSnap = engineRef.current?.getSaveSnapshot() || saveData;
+        savePlayerPersonalSave(activePlayerRef.current.id, {
+          ...outgoingSnap,
+          playerId: activePlayerRef.current.id,
+          playerName: activePlayerRef.current.name,
+        });
+      }
+
+      const res = registerNewPlayer(rawName, null);
+      if (!res.ok) return { ok: false, error: res.error };
+
+      const fresh = createNewSaveData(selectedTitleChar);
+      fresh.playerId = res.profile.id;
+      fresh.playerName = res.profile.name;
+      setSaveData(fresh);
+      setHasSavedGame(false);
+      setPlayerProfiles(res.profiles);
+      setActivePlayer(res.profile);
+      activePlayerRef.current = res.profile;
+      engineRef.current?.applySave(fresh, true);
+      setPlayerModalMode(null);
+      showNotice(`Jogador ${res.profile.name} registrado no Ranking de Hawkins!`, 'success');
+
+      const queued = pendingStartAction;
+      setPendingStartAction(null);
+      if (queued) {
+        enterPlaying(fresh, true);
+      }
+      return { ok: true };
+    },
+    [
+      enterPlaying,
+      hasSavedGame,
+      pendingStartAction,
+      playerModalMode,
+      saveData,
+      selectedTitleChar,
+      showNotice,
+    ]
+  );
+
+  const handleSelectExistingPlayer = useCallback(
+    (playerId: string) => {
+      const target = playerProfiles.find((p) => p.id === playerId);
+      if (!target) return;
+
+      if (activePlayerRef.current && activePlayerRef.current.id !== target.id && hasSavedGame) {
+        const outgoingSnap = engineRef.current?.getSaveSnapshot() || saveData;
+        savePlayerPersonalSave(activePlayerRef.current.id, {
+          ...outgoingSnap,
+          playerId: activePlayerRef.current.id,
+          playerName: activePlayerRef.current.name,
+        });
+      }
+
+      setActivePlayerId(target.id);
+      setActivePlayer(target);
+      activePlayerRef.current = target;
+
+      const personalSave = getPlayerPersonalSave(target.id);
+      if (personalSave) {
+        const bound: SaveGameData = {
+          ...personalSave,
+          playerId: target.id,
+          playerName: target.name,
+        };
+        writeStoredSaveSafely(bound);
+        setSaveData(bound);
+        setSelectedTitleChar(bound.activeCharacter);
+        setHasSavedGame(true);
+        engineRef.current?.applySave(bound, true);
+      } else {
+        const fresh = createNewSaveData(target.favoriteCharacter);
+        fresh.playerId = target.id;
+        fresh.playerName = target.name;
+        fresh.stats.bestScore = target.bestScore;
+        setSaveData(fresh);
+        setSelectedTitleChar(target.favoriteCharacter);
+        setHasSavedGame(false);
+        engineRef.current?.applySave(fresh, true);
+      }
+
+      setPlayerModalMode(null);
+      setPendingStartAction(null);
+      showNotice(`Jogador ativo alterado para ${target.name}.`, 'info');
+    },
+    [hasSavedGame, playerProfiles, saveData, showNotice]
+  );
+
+  const handleRenameActivePlayer = useCallback(
+    (newRawName: string): { ok: boolean; error?: string } => {
+      const cur = activePlayerRef.current;
+      if (!cur) return { ok: false, error: 'Nenhum jogador ativo.' };
+      const res = renamePlayerProfile(cur.id, newRawName);
+      if (!res.ok) return { ok: false, error: res.error };
+
+      const currentSnap = engineRef.current?.getSaveSnapshot() || saveData;
+      const renamedSave: SaveGameData = {
+        ...currentSnap,
+        playerId: res.profile.id,
+        playerName: res.profile.name,
+      };
+      if (hasSavedGame) {
+        writeStoredSaveSafely(renamedSave);
+        savePlayerPersonalSave(res.profile.id, renamedSave);
+      }
+      setSaveData(renamedSave);
+      setPlayerProfiles(res.profiles);
+      setActivePlayer(res.profile);
+      activePlayerRef.current = res.profile;
+      engineRef.current?.applySave(renamedSave, false);
+      setPlayerModalMode(null);
+      showNotice(`Nome atualizado para ${res.profile.name}!`, 'success');
+      return { ok: true };
+    },
+    [hasSavedGame, saveData, showNotice]
+  );
 
   const handleCloseOverlay = useCallback(() => {
     setOverlay(null);
@@ -1071,6 +1630,10 @@ export default function App() {
     setSelectedTitleChar('eleven');
     setSaveData(fresh);
     setHasSavedGame(false);
+    setPlayerProfiles([]);
+    setActivePlayer(null);
+    activePlayerRef.current = null;
+    setShowRankingModal(false);
     setUserPrefs({ ...DEFAULT_USER_PREFERENCES });
     setGraphicsQuality('high');
     setSoundCue(null);
@@ -1079,12 +1642,13 @@ export default function App() {
     setPauseSubModal(null);
     setTitleModal(null);
     setScreenState('title');
+    setPlayerModalMode('mandatory_new');
     if (engineRef.current) {
       engineRef.current.setGraphicsQuality('high');
       engineRef.current.applySave(fresh, true);
       engineRef.current.setTitleMode(true);
     }
-    showNotice('Todos os dados locais (save, backups e preferências) foram apagados.', 'success');
+    showNotice('Todos os dados locais (save, ranking, perfis e preferências) foram apagados.', 'success');
   }, [showNotice]);
 
   const handleCycleDialogueSpeed = useCallback(() => {
@@ -1147,7 +1711,9 @@ export default function App() {
           onSelectChar={setSelectedTitleChar}
           hasSavedGame={hasSavedGame}
           appVersion={appVersion}
-          modalOpen={titleModal !== null}
+          playerName={activePlayer?.name || null}
+          playerRank={activePlayerRank}
+          modalOpen={titleModal !== null || playerModalMode !== null || showRankingModal}
           onStartNew={() => {
             setTitleModal(null);
             handleStartNew(selectedTitleChar);
@@ -1155,6 +1721,22 @@ export default function App() {
           onContinue={() => {
             setTitleModal(null);
             handleContinue();
+          }}
+          onOpenPlayerProfile={() => {
+            setTitleModal(null);
+            setShowRankingModal(false);
+            setPlayerModalMode(
+              activePlayer
+                ? 'manage'
+                : hasSavedGame
+                ? 'mandatory_returning'
+                : 'mandatory_new'
+            );
+          }}
+          onOpenRanking={() => {
+            setTitleModal(null);
+            setShowRankingModal(true);
+            void refreshGlobalRanking();
           }}
           onOpenOptions={() => setTitleModal('options')}
           onOpenCredits={() => setTitleModal('credits')}
@@ -1329,10 +1911,12 @@ export default function App() {
       )}
 
       {/* Pause Modal */}
-      {screenState === 'paused' && pauseSubModal === null && (
+      {screenState === 'paused' && pauseSubModal === null && !showRankingModal && (
         <PauseModal
           save={engineRef.current?.getSaveSnapshot() || saveData}
           appVersion={appVersion}
+          playerName={activePlayer?.name || null}
+          playerRank={activePlayerRank}
           graphicsQuality={graphicsQuality}
           preferences={userPrefs}
           effectiveReducedMotion={effectiveReducedMotion}
@@ -1349,6 +1933,11 @@ export default function App() {
           onToggleGraphicsQuality={handleToggleGraphicsQuality}
           onChangeDifficulty={handleChangeDifficulty}
           onCheckUpdates={handleCheckUpdates}
+          onOpenRanking={() => {
+            synthAudio.playSfx('menu_select');
+            setShowRankingModal(true);
+            void refreshGlobalRanking();
+          }}
           onOpenCredits={() => {
             synthAudio.playSfx('menu_select');
             setPauseSubModal('credits');
@@ -1412,12 +2001,78 @@ export default function App() {
       )}
 
       {/* Victory / Defeat Modal */}
-      {screenState === 'gameover' && runSummary && (
+      {screenState === 'gameover' && runSummary && !showRankingModal && (
         <GameOverModal
           summary={runSummary}
+          playerName={activePlayer?.name || null}
+          playerRank={activePlayerRank}
+          onOpenRanking={() => {
+            synthAudio.playSfx('menu_select');
+            setShowRankingModal(true);
+            void refreshGlobalRanking();
+          }}
           onRetry={handleRetryAfterGameOver}
           onStartNewGamePlus={handleStartNewGamePlus}
           onReturnTitle={handleReturnTitle}
+        />
+      )}
+
+      {/* Hall of Fame / Global Ranking Modal */}
+      {showRankingModal && (
+        <RankingModal
+          profiles={displayedRankingProfiles}
+          activePlayerId={activePlayer?.id || null}
+          isGlobalOnline={isGlobalOnline}
+          isSignedInGoogle={Boolean(firebaseUser)}
+          loading={rankingLoading}
+          onRefresh={() => {
+            void refreshGlobalRanking();
+          }}
+          onOpenManagePlayer={() => {
+            setShowRankingModal(false);
+            setPlayerModalMode(
+              activePlayer
+                ? 'manage'
+                : hasSavedGame
+                ? 'mandatory_returning'
+                : 'mandatory_new'
+            );
+          }}
+          onClose={() => {
+            synthAudio.playSfx('menu_select');
+            setShowRankingModal(false);
+          }}
+        />
+      )}
+
+      {/* Mandatory or Manage Player Identification Modal */}
+      {playerModalMode !== null && (
+        <PlayerIdentityModal
+          required={playerModalMode !== 'manage'}
+          isReturningUnnamedPlayer={playerModalMode === 'mandatory_returning'}
+          existingSaveSummary={
+            playerModalMode === 'mandatory_returning' ? saveData : null
+          }
+          authReady={authReady}
+          isSignedInGoogle={Boolean(firebaseUser)}
+          firebaseUid={firebaseUser?.uid || null}
+          profiles={playerProfiles}
+          activeProfile={activePlayer}
+          onSignInGoogle={handleSignInGoogle}
+          onSignOutGoogle={handleSignOutGoogle}
+          onClaimGlobalName={handleClaimGlobalName}
+          onRenameGlobalName={handleRenameGlobalName}
+          onRegisterLocalFallback={handleRegisterPlayer}
+          onSelectExistingLocalPlayer={handleSelectExistingPlayer}
+          onRenameLocalPlayer={handleRenameActivePlayer}
+          onClose={
+            playerModalMode === 'manage'
+              ? () => {
+                  synthAudio.playSfx('menu_select');
+                  setPlayerModalMode(null);
+                }
+              : undefined
+          }
         />
       )}
     </div>

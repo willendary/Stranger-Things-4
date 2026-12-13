@@ -439,11 +439,14 @@ export interface RunSummarySnapshot {
   score: number;
   bestScore: number;
   bossHpRemainingPct?: number;
+  playerName?: string;
 }
 
 export interface SaveGameData {
   version: number;
   savedAt: string;
+  playerId?: string;
+  playerName?: string;
   activeCharacter: CharacterId;
   currentMap: MapId;
   playerX: number;
