@@ -14,6 +14,7 @@ import {
 import { DIFFICULTY_META } from '../game/rpgSystems';
 import { TOTAL_MAPS } from '../game/maps';
 import { TOTAL_CHAPTERS } from '../game/story';
+import { getAppVersion } from '../game/updater';
 import type { SaveGameData } from '../game/types';
 
 /* -------------------------------------------------------------------------- */
@@ -303,6 +304,11 @@ export const PlayerIdentityModal: React.FC<PlayerIdentityModalProps> = ({
                   : 'Entrar com Google (Ranking Global)'}
               </span>
             </button>
+
+            <p className="text-[10px] text-[#8f8090] text-center font-mono-num" data-testid="auth-diagnostic">
+              v{getAppVersion()} · Firebase: {authReady ? 'pronto' : 'conectando'} ·{' '}
+              {signingIn ? 'aguardando janela do Google…' : 'toque em Entrar com Google'}
+            </p>
 
             {submitError && (
               <p

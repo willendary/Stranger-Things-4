@@ -1,10 +1,11 @@
 import { initializeApp } from 'firebase/app';
 import {
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
   getAuth,
   GoogleAuthProvider,
-  browserLocalPersistence,
   getRedirectResult,
-  setPersistence,
+  initializeAuth,
   signInWithPopup,
   signInWithRedirect,
   signOut,
@@ -40,7 +41,20 @@ import type { CharacterId, GameDifficulty, SaveGameData } from './types';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(app);
+// Persistence + popup resolver are configured once at startup. Doing an
+// `await setPersistence(...)` inside the click handler breaks Safari's
+// user-gesture chain, so the popup opens orphaned/blocked and the login
+// "runs the process" without ever connecting back to the game.
+export const auth = (() => {
+  try {
+    return initializeAuth(app, {
+      persistence: browserLocalPersistence,
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    return getAuth(app);
+  }
+})();
 export const googleProvider = new GoogleAuthProvider();
 
 export enum OperationType {
@@ -188,16 +202,30 @@ function clearStaleRedirectState(): void {
   }
 }
 
+const PENDING_REDIRECT_KEY = 'st4-pending-google-redirect';
+export const AUTH_IN_PROGRESS_KEY = 'st4-google-auth-in-progress';
+
+function markAuthInProgress(on: boolean): void {
+  try {
+    if (on) window.sessionStorage.setItem(AUTH_IN_PROGRESS_KEY, String(Date.now()));
+    else window.sessionStorage.removeItem(AUTH_IN_PROGRESS_KEY);
+  } catch { /* storage partitioned */ }
+}
+
 async function startRedirectSignIn(): Promise<GoogleSignInResult> {
-  await setPersistence(auth, browserLocalPersistence).catch(() => undefined);
+  try { window.sessionStorage.setItem(PENDING_REDIRECT_KEY, '1'); } catch { /* ignore */ }
+  markAuthInProgress(true);
   await signInWithRedirect(auth, googleProvider);
   return { ok: false, redirecting: true, error: 'Redirecionando para o login do Google…' };
 }
 
 export async function signInWithGoogle(): Promise<GoogleSignInResult> {
+  markAuthInProgress(true);
   try {
-    await setPersistence(auth, browserLocalPersistence).catch(() => undefined);
+    // No await before this call: signInWithPopup must run synchronously in
+    // the tap handler or Safari treats the window as not user-initiated.
     const result = await signInWithPopup(auth, googleProvider);
+    console.info('[auth] popup ok, uid present:', Boolean(result.user?.uid));
     return { ok: true, user: result.user };
   } catch (error: unknown) {
     const code = authErrorCode(error);
@@ -212,11 +240,19 @@ export async function signInWithGoogle(): Promise<GoogleSignInResult> {
       }
     }
     return { ok: false, error: googleAuthErrorMessage(code) };
+  } finally {
+    markAuthInProgress(false);
   }
 }
 
 /** Finish a fallback redirect sign-in; stale/missing state becomes a popup retry. */
 export async function completeGoogleRedirectSignIn(): Promise<GoogleSignInResult | null> {
+  let pending = false;
+  try {
+    pending = window.sessionStorage.getItem(PENDING_REDIRECT_KEY) === '1';
+    window.sessionStorage.removeItem(PENDING_REDIRECT_KEY);
+  } catch { pending = false; }
+  if (!pending) { markAuthInProgress(false); return null; }
   try {
     const result = await getRedirectResult(auth);
     if (!result) return null;
@@ -226,6 +262,8 @@ export async function completeGoogleRedirectSignIn(): Promise<GoogleSignInResult
     console.error('Google redirect result error:', code, error);
     if (code === 'auth/missing-initial-state') clearStaleRedirectState();
     return { ok: false, error: googleAuthErrorMessage(code) };
+  } finally {
+    markAuthInProgress(false);
   }
 }
 

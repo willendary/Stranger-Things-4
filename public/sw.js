@@ -1,15 +1,17 @@
 /* Stranger Things — The Upside Down (fan project) service worker.
-   Cache-first for same-origin GET requests so the installed PWA works offline.
-   Bump CACHE_VERSION whenever the caching strategy changes; old caches are
-   deleted on activate. Non-GET and cross-origin requests are never cached. */
-const CACHE_VERSION = 'v1';
+   Network-first for navigations/index so a new deploy (and its auth fixes)
+   is picked up immediately; stale-while-revalidate for hashed assets so the
+   installed PWA still works offline. Bump CACHE_VERSION on strategy change;
+   old caches are deleted on activate. Cross-origin (Firebase/Google) and
+   non-GET requests are never intercepted. */
+const CACHE_VERSION = 'v2';
 const CACHE_NAME = `stranger-things-upside-down-${CACHE_VERSION}`;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(['./', './index.html', './manifest.webmanifest']))
+      .then((cache) => cache.addAll(['./manifest.webmanifest']))
       .catch(() => undefined)
       .then(() => self.skipWaiting())
   );
@@ -26,6 +28,10 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
+});
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
@@ -38,8 +44,30 @@ self.addEventListener('fetch', (event) => {
   }
   if (url.origin !== self.location.origin) return;
 
+  const isNavigation =
+    request.mode === 'navigate' ||
+    url.pathname.endsWith('/') ||
+    url.pathname.endsWith('/index.html');
+
+  if (isNavigation) {
+    // Network-first: never serve a stale index pointing at an old bundle.
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response && response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy)).catch(() => undefined);
+          }
+          return response;
+        })
+        .catch(() => caches.match('./index.html'))
+    );
+    return;
+  }
+
+  // Hashed assets: stale-while-revalidate.
   event.respondWith(
-    caches.match(request, { ignoreSearch: false }).then((cached) => {
+    caches.match(request).then((cached) => {
       const network = fetch(request)
         .then((response) => {
           if (response && response.ok) {
@@ -48,9 +76,7 @@ self.addEventListener('fetch', (event) => {
           }
           return response;
         })
-        .catch(() => cached || (request.mode === 'navigate' ? caches.match('./index.html') : undefined));
-      // Cache-first: serve the cached copy immediately when present,
-      // refreshing it in the background for the next launch.
+        .catch(() => cached);
       return cached || network;
     })
   );

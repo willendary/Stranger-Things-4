@@ -39,3 +39,28 @@ test('totais dinâmicos da campanha', () => {
   assert.equal(TOTAL_CHAPTERS, 14);
   assert.equal(TOTAL_MAPS, 34);
 });
+
+test('popup abre sincronamente no gesto: sem await de persistência antes', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const src = fs.readFileSync(path.join(process.cwd(), 'src/game/firebase.ts'), 'utf8');
+  assert.match(src, /initializeAuth\(app/);
+  assert.match(src, /browserPopupRedirectResolver/);
+  assert.doesNotMatch(src, /^\s*await setPersistence/m);
+  const signIn = src.slice(src.indexOf('export async function signInWithGoogle'));
+  assert.ok(signIn.indexOf('signInWithPopup') < signIn.indexOf('catch'));
+});
+
+test('service worker network-first e modal de APK só no Android nativo', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const sw = fs.readFileSync(path.join(process.cwd(), 'public/sw.js'), 'utf8');
+  assert.match(sw, /Network-first/);
+  assert.match(sw, /skipWaiting/);
+  assert.match(sw, /clients\.claim/);
+  const main = fs.readFileSync(path.join(process.cwd(), 'src/main.tsx'), 'utf8');
+  assert.match(main, /register\('\.\/sw\.js'/);
+  assert.match(main, /st4-google-auth-in-progress/);
+  const app = fs.readFileSync(path.join(process.cwd(), 'src/App.tsx'), 'utf8');
+  assert.match(app, /isNativeAndroidApk\(\)/);
+});

@@ -21,6 +21,7 @@ import {
   checkForAppUpdate,
   getAppVersion,
   getConfiguredGitHubRepo,
+  isNativeAndroidApk,
 } from './game/updater';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { CHARACTERS } from './game/characters';
@@ -318,7 +319,10 @@ export default function App() {
 
   // Silent background auto-update check on launch when built from GitHub Actions
   useEffect(() => {
-    if (!getConfiguredGitHubRepo()) return;
+    // APK update prompt only inside the Android app. On the web (Safari/iPhone)
+    // it compared the Pages build number against APK releases and kept asking
+    // to "update the app" over the login screen.
+    if (!isNativeAndroidApk() || !getConfiguredGitHubRepo()) return;
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       const result = await checkForAppUpdate();
@@ -428,6 +432,7 @@ export default function App() {
     void refreshGlobalRanking();
 
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      console.info('[auth] state:', user ? 'signed-in' : 'signed-out');
       setFirebaseUser(user);
       firebaseUserRef.current = user;
       setAuthReady(true);
@@ -712,6 +717,12 @@ export default function App() {
   const handleSignInGoogle = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
     const res = await signInWithGoogle();
     if (!res.ok) return { ok: false, error: res.error };
+    // Apply the popup result immediately instead of relying only on
+    // onAuthStateChanged, which can lag/never fire if the listener was
+    // registered before persistence finished restoring on iOS.
+    setFirebaseUser(res.user);
+    firebaseUserRef.current = res.user;
+    setAuthReady(true);
     return { ok: true };
   }, []);
 

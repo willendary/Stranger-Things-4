@@ -3,6 +3,12 @@
 Todas as mudanças relevantes deste projeto são registradas neste arquivo.
 O versionamento segue [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`).
 
+## [3.0.5] — 2026-12-13
+
+- Login Google no Safari: removido o `await setPersistence` antes do popup (quebrava o gesto do usuário e a janela do Google não conectava de volta); persistência/resolver agora são configurados na inicialização (`initializeAuth`) e o popup abre sincronamente no toque. Resultado do popup é aplicado imediatamente, sem depender só do `onAuthStateChanged`. Diagnóstico visível na tela de login (versão + estado do Firebase/erro).
+- Fim do aviso "atualização do app" no Safari/web: o modal de atualização de APK só aparece dentro do app Android; na web ele comparava o número de build do Pages com releases de APK e ficava sobre a tela de login.
+- Service worker registrado com atualização automática segura: navegação network-first (nunca serve index/bundle antigo), assets stale-while-revalidate, `skipWaiting`/`clients.claim`, caches antigos limpos e reload único ao trocar de worker — nunca durante um login Google em andamento.
+
 ## [3.0.4] — 2026-12-13
 
 - Login Google corrigido no iPhone: popup como fluxo principal em todas as plataformas (o redirect perdia o estado inicial no Safari por particionamento de storage, erro "missing initial state"). Redirect só como fallback se o popup for bloqueado/não suportado, com erro específico em pt-BR e limpeza de estado antigo.
