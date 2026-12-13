@@ -3,6 +3,10 @@
 Todas as mudanças relevantes deste projeto são registradas neste arquivo.
 O versionamento segue [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`).
 
+## [3.0.4] — 2026-12-13
+
+- Login Google corrigido no iPhone: popup como fluxo principal em todas as plataformas (o redirect perdia o estado inicial no Safari por particionamento de storage, erro "missing initial state"). Redirect só como fallback se o popup for bloqueado/não suportado, com erro específico em pt-BR e limpeza de estado antigo.
+
 ## [3.0.3] — 2026-12-13
 
 ### Corrigido (Firebase no projeto certo: wGames)

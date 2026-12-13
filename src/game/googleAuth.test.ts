@@ -1,15 +1,32 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { googleAuthErrorMessage, shouldUseRedirectSignIn } from './firebase';
+import {
+  googleAuthErrorMessage,
+  isMissingInitialStateError,
+  primaryGoogleSignInMethod,
+  shouldFallbackToRedirect,
+  shouldUseRedirectSignIn,
+} from './firebase';
 import { TOTAL_MAPS } from './maps';
 import { TOTAL_CHAPTERS } from './story';
 
-test('iPhone Safari usa redirect, desktop usa popup', () => {
-  assert.equal(shouldUseRedirectSignIn('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15', 5, false), true);
-  assert.equal(shouldUseRedirectSignIn('Mozilla/5.0 (Linux; Android 14)', 5, false), true);
-  assert.equal(shouldUseRedirectSignIn('Mozilla/5.0 (Macintosh; Intel Mac OS X) AppleWebKit/605.1.15', 5, false), true); // iPadOS
-  assert.equal(shouldUseRedirectSignIn('Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 0, false), false);
-  assert.equal(shouldUseRedirectSignIn('Mozilla/5.0 (Windows NT 10.0)', 0, true), true); // PWA instalado
+test('popup é o fluxo principal em todas as plataformas, inclusive iPhone/PWA', () => {
+  assert.equal(primaryGoogleSignInMethod(), 'popup');
+  assert.equal(shouldUseRedirectSignIn(), false);
+});
+
+test('redirect só como fallback quando popup não abre', () => {
+  assert.equal(shouldFallbackToRedirect('auth/popup-blocked'), true);
+  assert.equal(shouldFallbackToRedirect('auth/operation-not-supported-in-this-environment'), true);
+  assert.equal(shouldFallbackToRedirect('auth/popup-closed-by-user'), false);
+  assert.equal(shouldFallbackToRedirect('auth/unauthorized-domain'), false);
+});
+
+test('missing initial state do Safari vira retry com popup', () => {
+  const err = new Error('Unable to process request due to missing initial state. This may happen if browser sessionStorage is inaccessible or accidentally cleared.');
+  assert.equal(isMissingInitialStateError(err), true);
+  assert.match(googleAuthErrorMessage('auth/missing-initial-state'), /Recarregue a página/);
+  assert.match(googleAuthErrorMessage('auth/missing-initial-state'), /janela/);
 });
 
 test('erro de domínio não autorizado é específico', () => {

@@ -12,7 +12,7 @@ RPG de ação, exploração e sobrevivência em Arte HD para **Web (Desktop e Mo
 
 ## Informações Públicas, Versão e Requisitos
 
-- **Versão atual:** `v3.0.3`
+- **Versão atual:** `v3.0.4`
 - **Ranking Global (Firebase):** projeto `wGames` (`wgames-4c922`), login Google e Firestore no banco nomeado do jogo; regras em `firestore.rules`.
 - **Página pública (GitHub Pages):** publicada em `./` (jogo direto) e `./sobre.html` (descrição, screenshots reais, requisitos, notas da versão, privacidade, suporte e créditos).
 - **Requisitos Web:** navegador moderno (Chrome, Edge, Firefox ou Safari) em desktop ou mobile com suporte a HTML5 Canvas 2D, Web Audio API e `localStorage`. Funciona 100% offline após carregado.
@@ -40,7 +40,7 @@ RPG de ação, exploração e sobrevivência em Arte HD para **Web (Desktop e Mo
 - **Toque (mobile/tablet):** joystick virtual para mover e botões na tela para atacar, esquivar, especial e interagir.
 - **Controle (gamepad):** analógico esquerdo ou D-pad mover · analógico direito mirar · `A` interagir · `X` ou `RT` atacar · `B` esquivar · `Y` ou `LT` habilidade especial · `Start` pausar/continuar. Conecte o controle (Bluetooth ou USB) antes ou durante o jogo.
 
-## Notas da Versão (`v3.0.3` — Ato II)
+## Notas da Versão (`v3.0.4` — Ato II)
 
 - **Ato II completo (cap. 8–14):** depois de Vecna, a fenda não fecha. Hospital em quarentena, casas das famílias, pedreira, siderúrgica, represa, escola e laboratório invertidos, Portão do Abismo e Coração da Colmeia, com 5 chefes novos e 3 finais por escolha nas âncoras.
 - **14 mapas novos maiores (40×28)**, total 34 mapas, 168 inimigos e 189 interagíveis.

@@ -117,60 +117,92 @@ export function googleAuthErrorMessage(code: string): string {
   switch (code) {
     case 'auth/popup-closed-by-user':
     case 'auth/cancelled-popup-request':
-      return 'Login cancelado antes de concluir.';
+      return 'Login cancelado antes de concluir. Toque em Entrar com Google para tentar de novo.';
+    case 'auth/popup-blocked':
+      return 'O navegador bloqueou a janela de login do Google. Permita popups para este site ou toque de novo em Entrar com Google. (auth/popup-blocked)';
+    case 'auth/operation-not-supported-in-this-environment':
+      return 'Este navegador não suporta a janela de login. Abra o jogo no Safari/Chrome e toque em Entrar com Google. (auth/operation-not-supported-in-this-environment)';
+    case 'auth/missing-initial-state':
+      return 'O retorno do login do Google perdeu o estado inicial (limitação do Safari com redirecionamento). Recarregue a página e toque em Entrar com Google: agora o login abre em janela, sem redirecionar. (auth/missing-initial-state)';
     case 'auth/unauthorized-domain':
-      return 'Este domínio (willendary.github.io) ainda não está autorizado no Firebase. No Firebase Console, abra Authentication > Settings > Authorized domains e adicione willendary.github.io. (auth/unauthorized-domain)';
+      return 'Este domínio (willendary.github.io) ainda não está autorizado no Firebase wGames. No Firebase Console, abra Authentication > Settings > Authorized domains e adicione willendary.github.io. (auth/unauthorized-domain)';
     case 'auth/operation-not-allowed':
-      return 'O login com Google não está ativado no Firebase. No Firebase Console, abra Authentication > Sign-in method e ative o provedor Google. (auth/operation-not-allowed)';
+      return 'O login com Google não está ativado no Firebase wGames. No Firebase Console, abra Authentication > Sign-in method e ative o provedor Google. (auth/operation-not-allowed)';
     case 'auth/network-request-failed':
       return 'Sem conexão com a internet para conectar ao Ranking Global. (auth/network-request-failed)';
     default:
-      return `Não foi possível concluir o login com o Google${code ? ` (${code})` : ''}. Tente novamente.`;
+      return `Não foi possível concluir o login com o Google${code ? ` (${code})` : ''}. Recarregue a página e toque em Entrar com Google para tentar de novo.`;
   }
 }
 
 function authErrorCode(error: unknown): string {
-  return typeof error === 'object' && error !== null && 'code' in error
-    ? String((error as { code?: unknown }).code ?? '')
-    : '';
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    const code = String((error as { code?: unknown }).code ?? '');
+    if (code) return code;
+  }
+  return isMissingInitialStateError(error) ? 'auth/missing-initial-state' : '';
 }
 
-/** iOS Safari (and installed PWAs) block/break Firebase popups: use redirect there. */
-export function shouldUseRedirectSignIn(
-  ua: string = typeof navigator !== 'undefined' ? navigator.userAgent : '',
-  maxTouchPoints: number = typeof navigator !== 'undefined' ? navigator.maxTouchPoints : 0,
-  standalone: boolean =
-    typeof window !== 'undefined' &&
-    (window.matchMedia?.('(display-mode: standalone)').matches ||
-      (navigator as { standalone?: boolean }).standalone === true)
-): boolean {
-  if (standalone) return true;
-  if (/iPhone|iPad|iPod|Android/i.test(ua)) return true;
-  // iPadOS reports as Macintosh but has touch points.
-  if (/Macintosh/i.test(ua) && maxTouchPoints > 1) return true;
+/** Firebase redirect returns can lose sessionStorage state on iOS Safari. */
+export function isMissingInitialStateError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /missing initial state|sessionStorage is inaccessible|storage-partitioned/i.test(message);
+}
+
+/**
+ * Popup is the primary flow on every platform, including iPhone/PWA.
+ * Redirect (cross-origin authDomain wgames-4c922.firebaseapp.com) loses its
+ * initial state under Safari storage partitioning, so it is only a fallback
+ * when a popup cannot open at all. A same-origin auth handler would need
+ * hosting the Firebase handler on willendary.github.io, which GitHub Pages
+ * cannot proxy; popup avoids that limitation.
+ */
+export function primaryGoogleSignInMethod(): 'popup' {
+  return 'popup';
+}
+
+/** @deprecated Redirect is no longer chosen up-front on mobile. */
+export function shouldUseRedirectSignIn(): boolean {
   return false;
+}
+
+export function shouldFallbackToRedirect(code: string): boolean {
+  return (
+    code === 'auth/popup-blocked' ||
+    code === 'auth/operation-not-supported-in-this-environment'
+  );
+}
+
+function clearStaleRedirectState(): void {
+  try {
+    for (const store of [window.sessionStorage, window.localStorage]) {
+      const keys: string[] = [];
+      for (let i = 0; i < store.length; i++) {
+        const key = store.key(i);
+        if (key && /firebase|pendingRedirect/i.test(key)) keys.push(key);
+      }
+      keys.forEach((key) => store.removeItem(key));
+    }
+  } catch {
+    // Storage may be partitioned/inaccessible; popup flow does not depend on it.
+  }
 }
 
 async function startRedirectSignIn(): Promise<GoogleSignInResult> {
   await setPersistence(auth, browserLocalPersistence).catch(() => undefined);
   await signInWithRedirect(auth, googleProvider);
-  // Page navigates away to Google; this is only reached if navigation is delayed.
   return { ok: false, redirecting: true, error: 'Redirecionando para o login do Google…' };
 }
 
 export async function signInWithGoogle(): Promise<GoogleSignInResult> {
   try {
-    if (shouldUseRedirectSignIn()) return await startRedirectSignIn();
+    await setPersistence(auth, browserLocalPersistence).catch(() => undefined);
     const result = await signInWithPopup(auth, googleProvider);
     return { ok: true, user: result.user };
   } catch (error: unknown) {
     const code = authErrorCode(error);
     console.error('Google sign-in error:', code, error);
-    if (
-      code === 'auth/popup-blocked' ||
-      code === 'auth/popup-closed-by-user' ||
-      code === 'auth/operation-not-supported-in-this-environment'
-    ) {
+    if (shouldFallbackToRedirect(code)) {
       try {
         return await startRedirectSignIn();
       } catch (redirectError: unknown) {
@@ -183,7 +215,7 @@ export async function signInWithGoogle(): Promise<GoogleSignInResult> {
   }
 }
 
-/** Call once on app load to finish a redirect sign-in returning from Google. */
+/** Finish a fallback redirect sign-in; stale/missing state becomes a popup retry. */
 export async function completeGoogleRedirectSignIn(): Promise<GoogleSignInResult | null> {
   try {
     const result = await getRedirectResult(auth);
@@ -192,6 +224,7 @@ export async function completeGoogleRedirectSignIn(): Promise<GoogleSignInResult
   } catch (error: unknown) {
     const code = authErrorCode(error);
     console.error('Google redirect result error:', code, error);
+    if (code === 'auth/missing-initial-state') clearStaleRedirectState();
     return { ok: false, error: googleAuthErrorMessage(code) };
   }
 }
