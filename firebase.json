@@ -1,0 +1,6 @@
+{
+  "firestore": {
+    "database": "ai-studio-hawkinstheupside-8ec30f8b-d865-4026-89f5-2dbe9d759e58",
+    "rules": "firestore.rules"
+  }
+}

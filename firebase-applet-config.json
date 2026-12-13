@@ -1,12 +1,12 @@
 {
-  "projectId": "chaveirocar",
-  "appId": "1:626552919131:web:e726453c29589426671b7e",
-  "apiKey": "AIzaSyBxmXSjKAxfyK1hc0idIg5Qi0HUiKOXiJw",
-  "authDomain": "chaveirocar.firebaseapp.com",
+  "projectId": "wgames-4c922",
+  "appId": "1:683508970219:web:8f7ddbd6833980a5a904ae",
+  "apiKey": "AIzaSyANc6ITxPk5TJeDaXwzLcdLMyDPX8uQEbc",
+  "authDomain": "wgames-4c922.firebaseapp.com",
   "firestoreDatabaseId": "ai-studio-hawkinstheupside-8ec30f8b-d865-4026-89f5-2dbe9d759e58",
-  "storageBucket": "chaveirocar.firebasestorage.app",
-  "messagingSenderId": "626552919131",
+  "storageBucket": "wgames-4c922.firebasestorage.app",
+  "messagingSenderId": "683508970219",
   "measurementId": "",
-  "oAuthClientId": "626552919131-4ode85a5n52hl56dig6bb9l85l0fh1er.apps.googleusercontent.com",
+  "oAuthClientId": "",
   "recaptchaSiteKey": ""
 }

@@ -3,6 +3,12 @@
 Todas as mudanças relevantes deste projeto são registradas neste arquivo.
 O versionamento segue [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`).
 
+## [3.0.3] — 2026-12-13
+
+### Corrigido (Firebase no projeto certo: wGames)
+- Login Google e Ranking Global agora usam o projeto Firebase **wGames** (`wgames-4c922`), não mais o projeto antigo. Domínio `willendary.github.io` autorizado e provedor Google ativado no console.
+- Firestore inicializado no banco nomeado `ai-studio-hawkinstheupside-8ec30f8b-d865-4026-89f5-2dbe9d759e58` via `getFirestore(app, firestoreDatabaseId)`; `firebase.json`/`.firebaserc` apontam para o mesmo projeto/banco e `firestore.rules` (limites 14 capítulos/34 mapas) está pronta para publicar no console.
+
 ## [3.0.2] — 2026-12-13
 
 ### Corrigido (botão Deitado sobre os botões de ação)

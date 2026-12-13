@@ -68,7 +68,7 @@
         },
         "highestChapter": {
           "type": "number",
-          "description": "Highest campaign chapter reached (1..7)."
+          "description": "Highest campaign chapter reached (1..14)."
         },
         "highestLevel": {
           "type": "number",
@@ -76,7 +76,7 @@
         },
         "mostMapsDiscovered": {
           "type": "number",
-          "description": "Maximum number of Hawkins/Upside Down regions discovered (1..20)."
+          "description": "Maximum number of Hawkins/Upside Down regions discovered (1..34)."
         },
         "totalEnemiesDefeated": {
           "type": "number",
