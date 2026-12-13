@@ -13,6 +13,16 @@ O versionamento segue [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.P
 - **Endgame Rejogável (Etapa 5):** 8 Contratos de Caça com recompensas exclusivas, 5 Fendas Dinâmicas purificáveis, Modo Sobrevivência *Ondas da Fenda* na Dimensão X com placar de recordes persistente, 3 modos de dificuldade (*História*, *Normal*, *Pesadelo*) e **Nova Campanha+ (NG+ Pesadelo)** preservando níveis, habilidades, forjas e relíquias.
 - **Compatibilidade & QA v2.0.0 (Etapa 6):** migração 100% retrocompatível de saves `v1.0.0 → v2.0.0`, 82 testes automatizados aprovados (conectividade BFS dos 20 mapas, colisões, puzzles, RPG, NG+, Android e Web) e screenshots HD atualizados.
 
+## [2.0.0] — 2026-12-12
+
+### Adicionado (Expansão 20h + Revolução Visual HD — Etapas 1 a 6)
+- **Revolução Visual HD (Etapa 1):** 6 texturas HD ilustradas sem emendas, retratos pintados 128×128 para os 6 heróis, carros dos anos 80 detalhados, vegetação orgânica em camadas, vitrines iluminadas, iluminação atmosférica com reflexos úmidos e sprites anatômicos HD para todas as 12 criaturas.
+- **Sistemas Profundos de RPG (Etapa 2):** progressão ampliada até Nível 30 com árvores de 6 habilidades (Grau 1 e Maestria Grau 2) por herói, Oficina de Hawkins com 12 receitas de crafting e Forja de Armas/Proteções (Níveis I → V), Mural de Pistas com 10 deduções investigativas de bônus permanentes e sistema de raridade (Comum → Lendário).
+- **Mundo Expandido — 20 Mapas Interconectados (Etapas 3, 4 e 5):** adicionados *Palace Arcade*, *Shopping Starcourt*, *Delegacia de Hawkins*, *Casa dos Byers*, *Biblioteca Pública*, *Pedreira e Mata Profunda de Mirkwood*, *Bunker Soviético de Starcourt*, *Sótão da Mansão Creel*, *Fenda Submersa de Lover's Lake (Watergate)*, *Hawkins Invertida (Espelho)*, *Dimensão X* e *Santuário Mental do Vecna*.
+- **Conteúdo de ~20 Horas:** 30 missões secundárias narrativas, 22 documentos de lore colecionáveis, 18 diálogos completos, 7 enigmas interativos (`school_lock`, `creel_clock`, `lab_terminal`, `byers_lights`, `arcade_cipher`, `bunker_reactor`, `creel_attic_chimes`), 12 tipos de inimigos (incluindo *Cão da Névoa*, *Sentinela do Bunker*, *Aranha de Esporos* e sub-chefes *Demogorgon Carmesim* e *Eco de Henry*) e 4 Relíquias Lendárias.
+- **Endgame Rejogável (Etapa 5):** 8 Contratos de Caça com recompensas exclusivas, 5 Fendas Dinâmicas purificáveis, Modo Sobrevivência *Ondas da Fenda* na Dimensão X com placar de recordes persistente, 3 modos de dificuldade (*História*, *Normal*, *Pesadelo*) e **Nova Campanha+ (NG+ Pesadelo)** preservando níveis, habilidades, forjas e relíquias.
+- **Compatibilidade & QA v2.0.0 (Etapa 6):** migração 100% retrocompatível de saves `v1.0.0 → v2.0.0`, 82 testes automatizados aprovados (conectividade BFS dos 20 mapas, colisões, puzzles, RPG, NG+, Android e Web) e screenshots HD atualizados.
+
 ## [1.0.0] — 2026-12-09
 
 ### Adicionado
