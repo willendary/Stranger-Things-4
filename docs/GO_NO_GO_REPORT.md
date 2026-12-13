@@ -1,7 +1,7 @@
-# Relatório Final GO / NO-GO — `STRANGER THINGS — THE UPSIDE DOWN` (`v3.0.1`)
+# Relatório Final GO / NO-GO — `STRANGER THINGS — THE UPSIDE DOWN` (`v3.0.2`)
 
 - **Data da consolidação:** 2026-12-12
-- **Versão do código:** `v3.0.1` (`package.json`)
+- **Versão do código:** `v3.0.2` (`package.json`)
 - **Escopo autorizado pelo mantenedor:** Distribuição gratuita e não comercial (**Web / GitHub Pages** + **Android APK Direto**). Publicação em lojas comerciais descartada formalmente na Fase 10.
 
 ---

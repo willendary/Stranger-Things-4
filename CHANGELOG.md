@@ -3,6 +3,11 @@
 Todas as mudanças relevantes deste projeto são registradas neste arquivo.
 O versionamento segue [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`).
 
+## [3.0.2] — 2026-12-13
+
+### Corrigido (botão Deitado sobre os botões de ação)
+- O botão de jogar deitado saiu do canto inferior direito, onde ficava sobre os botões de ação (Atacar/Especial/Esquivar/Cura). Agora é um botão discreto só com ícone ⛶ no canto superior direito, com safe-area, e só aparece na tela inicial e na pausa — durante o jogo ele some e não cobre joystick, HUD nem botões de ação, em retrato ou paisagem.
+
 ## [3.0.1] — 2026-12-12
 
 ### Corrigido (login Google no iPhone + ranking)

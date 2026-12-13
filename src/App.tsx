@@ -1711,12 +1711,13 @@ export default function App() {
         />
       </div>
 
+      {(screenState === 'title' || screenState === 'paused') && (
       <button
         type="button"
         aria-label="Tela cheia deitado (paisagem)"
         title="Tela cheia deitado"
-        className="fixed bottom-3 right-3 z-40 min-h-[40px] rounded-md border border-[#3a2c40] bg-black/60 px-3 text-xs font-semibold text-[#f2ece4]"
-        style={{ marginRight: 'env(safe-area-inset-right)', marginBottom: 'env(safe-area-inset-bottom)' }}
+        className="fixed right-3 top-3 z-40 flex h-9 w-9 items-center justify-center rounded-md border border-[#3a2c40] bg-black/60 text-sm font-semibold text-[#f2ece4]"
+        style={{ marginRight: 'env(safe-area-inset-right)', marginTop: 'env(safe-area-inset-top)' }}
         onClick={async () => {
           try {
             await document.documentElement.requestFullscreen?.();
@@ -1729,8 +1730,9 @@ export default function App() {
           }
         }}
       >
-        ⛶ Deitado
+        ⛶
       </button>
+      )}
 
       {/* Title Screen */}
       {screenState === 'title' && (
