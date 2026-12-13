@@ -188,7 +188,7 @@ test('applyPartyXpGain awards full XP to active character and 50% passive XP to 
 
   assert.equal(res.activeLeveledUp, true);
   assert.equal(res.nextAll.eleven.level, 2);
-  assert.equal(res.nextAll.eleven.xp, 20);
+  assert.equal(res.nextAll.eleven.xp, 40); // 120 XP - 80 (nova curva nivel 1)
 
   for (const cid of CHARACTER_ORDER) {
     if (cid === 'eleven') continue;

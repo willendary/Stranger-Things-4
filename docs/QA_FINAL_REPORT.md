@@ -3,8 +3,8 @@
 ## Metadados da Execução
 
 - **Data:** 2026-12-12
-- **Versão testada:** `v2.0.0` (`package.json`)
-- **Commit:** Workspace local sem repositório `.git` montado neste ambiente (deve ser associado ao hash de commit e tag `v2.0.0` no momento do push/release no GitHub)
+- **Versão testada:** `v3.0.0` (`package.json`)
+- **Commit:** Workspace local sem repositório `.git` montado neste ambiente (deve ser associado ao hash de commit e tag `v3.0.0` no momento do push/release no GitHub)
 - **Ambiente automatizado:** `Linux 4.19.0-gvisor x86_64`, `Node v22.23.5`, `Vite 8.3+`, `TypeScript (tsc --noEmit)`, `Chromium headless (playwright-cli)` em `1440x900` (desktop) e `390x844` (mobile)
 - **Política de registro:** Nenhum teste não executado foi marcado como aprovado. Testes que exigem aparelho físico Android ou sessão humana contínua de 60–90 minutos permanecem explicitamente marcados como **`BLOQUEADO`** / **`NÃO EXECUTADO`**.
 

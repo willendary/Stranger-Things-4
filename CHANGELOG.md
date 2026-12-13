@@ -3,6 +3,17 @@
 Todas as mudanças relevantes deste projeto são registradas neste arquivo.
 O versionamento segue [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`).
 
+## [3.0.0] — 2026-12-12
+
+### Adicionado (Ato II — O Coração da Colmeia)
+- Campanha expandida de 7 para **14 capítulos**: Vecna não é mais o fim; o Ato II (cap. 8–14) leva ao Hospital em quarentena, casas das famílias, pedreira e profundezas, siderúrgica, represa e torre de água, escola e laboratório invertidos, Portão do Abismo e Coração da Colmeia.
+- **14 mapas novos 40×28** (total 34 mapas, 168 inimigos, 9 chefes, 189 interagíveis), com 5 chefes do Ato II e **3 finais** escolhidos nas âncoras do Coração.
+- História: 42 diálogos, 395 falas (~9,3 mil palavras), arcos pessoais dos 6 heróis, vozes da cidade por capítulo e 40 documentos de lore.
+- 43 missões secundárias e 22 investigações; curva de XP recalibrada para o nível 30 ser alcançável com o conteúdo único (~32 mil XP), sem grind repetitivo.
+- **Instalável no iPhone e Android:** PWA com manifest, ícones e service worker offline (Safari → Adicionar à Tela de Início); APK Android continua pelas GitHub Releases.
+- Suporte a **controle (gamepad)**, opção de **reduzir flashes** e saves antigos compatíveis (migração de XP/capítulo).
+- Estimativa honesta de tempo: 8–13h explorando, 14–20h completista com arcos, investigações, NG+ e Modo Sobrevivência. A alegação anterior de "~20 horas" de campanha foi corrigida.
+
 ## [2.0.0] — 2026-12-12
 
 ### Adicionado (Expansão 20h + Revolução Visual HD — Etapas 1 a 6)

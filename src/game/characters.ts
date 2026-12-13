@@ -558,7 +558,9 @@ export function createInitialCharacterProgress(): Record<CharacterId, CharacterP
     result[id] = {
       level: 1,
       xp: 0,
-      xpToNext: 100,
+      // Matches xpRequiredForLevel(1) in rules.ts (kept as a literal to
+      // avoid a characters <-> rules import cycle).
+      xpToNext: 80,
       skillPoints: 1,
       unlockedSkills: {},
       equippedWeapon: CHARACTERS[id].weaponName,

@@ -35,6 +35,7 @@ test('normalizeUserPreferences returns safe defaults for null/malformed payloads
     largeText: true,
     visualCues: false,
     dialogueSpeed: 'fast',
+    reduceFlashing: true,
   });
   assert.deepEqual(normalized, {
     musicVolume: 1,
@@ -44,7 +45,11 @@ test('normalizeUserPreferences returns safe defaults for null/malformed payloads
     largeText: true,
     visualCues: false,
     dialogueSpeed: 'fast',
+    reduceFlashing: true,
   });
+  // Missing/invalid reduceFlashing (older stored prefs) defaults to false
+  assert.equal(normalizeUserPreferences({}).reduceFlashing, false);
+  assert.equal(normalizeUserPreferences({ reduceFlashing: 'yes' }).reduceFlashing, false);
 });
 
 test('dialogue speed helpers normalize safely and respect reduced motion', () => {
@@ -88,6 +93,7 @@ test('loadUserPreferences and saveUserPreferences round-trip cleanly and handle 
       largeText: true,
       visualCues: true,
       dialogueSpeed: 'instant',
+      reduceFlashing: true,
     },
     mockStorage
   );
@@ -99,6 +105,7 @@ test('loadUserPreferences and saveUserPreferences round-trip cleanly and handle 
   assert.equal(reloaded.reducedMotion, 'on');
   assert.equal(reloaded.largeText, true);
   assert.equal(reloaded.dialogueSpeed, 'instant');
+  assert.equal(reloaded.reduceFlashing, true);
 
   // Corrupted JSON falls back cleanly
   bag.set(PREFERENCES_STORAGE_KEY, '{corrupt');

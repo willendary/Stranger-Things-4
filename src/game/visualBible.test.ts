@@ -23,9 +23,9 @@ test('pixel visual bible enforces integer scaling and cohesive grid proportions'
   assert.match(PIXEL_BIBLE.upsideDownRimLight, HEX_COLOR_RE);
 });
 
-test('all 20 campaign maps have a valid, readable biome palette with Normal vs Upside Down contrast', () => {
+test('all 34 campaign maps have a valid, readable biome palette with Normal vs Upside Down contrast', () => {
   const mapIds = Object.keys(GAME_MAPS) as MapId[];
-  assert.equal(mapIds.length, 20);
+  assert.equal(mapIds.length, 34);
 
   for (const id of mapIds) {
     const palette = BIOME_PALETTES[id];

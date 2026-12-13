@@ -363,6 +363,19 @@ export function computeEffectiveDps(
   return Number(((expectedHit * hitsPerAction) / Math.max(0.1, stats.attackCooldown)).toFixed(1));
 }
 
+/**
+ * XP needed to advance from `level` to `level + 1`.
+ * Recalibrated curve (was exponential 100 * 1.28^(level-1), ~458k total):
+ * 80 + (level-1)*35 + (level-1)^2*2, so reaching level 30 from level 1
+ * costs sum(levels 1..29) = 31,958 XP total — attainable from campaign,
+ * side-quest and combat XP without grinding.
+ */
+export function xpRequiredForLevel(level: number): number {
+  const safeLevel = Math.max(1, Math.round(Number.isFinite(level) ? level : 1));
+  const k = safeLevel - 1;
+  return 80 + k * 35 + k * k * 2;
+}
+
 export function applyXpGain(progress: CharacterProgress, gainedXp: number): {
   next: CharacterProgress;
   leveledUp: boolean;
@@ -370,7 +383,9 @@ export function applyXpGain(progress: CharacterProgress, gainedXp: number): {
 } {
   let level = progress.level;
   let xp = progress.xp + Math.max(0, Math.round(gainedXp));
-  let xpToNext = progress.xpToNext;
+  // Always derive from the current curve so saves created under the old
+  // exponential curve migrate transparently on their next XP gain.
+  let xpToNext = xpRequiredForLevel(level);
   let skillPoints = progress.skillPoints;
   let levelsGained = 0;
 
@@ -379,7 +394,7 @@ export function applyXpGain(progress: CharacterProgress, gainedXp: number): {
     level += 1;
     levelsGained += 1;
     skillPoints += 1;
-    xpToNext = Math.round(100 * Math.pow(1.28, level - 1));
+    xpToNext = xpRequiredForLevel(level);
   }
 
   return {
@@ -720,20 +735,20 @@ export function parseSaveData(raw: string): SaveGameData | null {
               }
             }
           }
+          const safeLevel =
+            typeof incoming.level === 'number' && Number.isFinite(incoming.level)
+              ? Math.max(1, Math.min(MAX_CHARACTER_LEVEL, Math.round(incoming.level)))
+              : fallback.level;
           safeCharProgress[cid] = {
             ...fallback,
-            level:
-              typeof incoming.level === 'number' && Number.isFinite(incoming.level)
-                ? Math.max(1, Math.min(MAX_CHARACTER_LEVEL, Math.round(incoming.level)))
-                : fallback.level,
+            level: safeLevel,
             xp:
               typeof incoming.xp === 'number' && Number.isFinite(incoming.xp)
                 ? Math.max(0, Math.round(incoming.xp))
                 : fallback.xp,
-            xpToNext:
-              typeof incoming.xpToNext === 'number' && Number.isFinite(incoming.xpToNext)
-                ? Math.max(50, Math.round(incoming.xpToNext))
-                : fallback.xpToNext,
+            // Migration: recompute from level under the recalibrated XP curve,
+            // preserving level/xp/skillPoints from older saves.
+            xpToNext: xpRequiredForLevel(safeLevel),
             skillPoints:
               typeof incoming.skillPoints === 'number' && Number.isFinite(incoming.skillPoints)
                 ? Math.max(0, Math.round(incoming.skillPoints))

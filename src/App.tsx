@@ -165,6 +165,7 @@ export default function App() {
       muted: userPrefs.muted,
     });
     engineRef.current?.setReducedMotion(effectiveReducedMotion);
+    engineRef.current?.setReduceFlashing(userPrefs.reduceFlashing);
     if (!userPrefs.visualCues) {
       setSoundCue(null);
     }
@@ -357,6 +358,7 @@ export default function App() {
     });
 
     engine.setReducedMotion(effectiveReducedMotion);
+    engine.setReduceFlashing(userPrefs.reduceFlashing);
     engineRef.current = engine;
     engine.start(!autostart);
 
@@ -524,7 +526,7 @@ export default function App() {
           dimension_x_monolith: 110,
           mind_lair_confrontation: 120,
         };
-        const rewardXp = isFirstCompletion ? dialogueXpTable[dialogueId] || 40 : 0;
+        const rewardXp = isFirstCompletion ? dialogueXpTable[dialogueId] || (dialogueId.startsWith('act2_') ? 700 : dialogueId.startsWith('arc_') ? 600 : dialogueId.startsWith('ending_') ? 500 : dialogueId.startsWith('npc_') ? 200 : 40) : 0;
 
         const nextSave: SaveGameData = {
           ...snap,
@@ -555,6 +557,9 @@ export default function App() {
       }
       setOverlay(null);
       engineRef.current?.setPaused(false);
+      if (dialogueId.startsWith('ending_')) {
+        engineRef.current?.checkFinalVictory();
+      }
     },
     [showNotice]
   );

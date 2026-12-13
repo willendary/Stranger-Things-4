@@ -1,3 +1,4 @@
+import { ACT2_DIALOGUES, ACT2_DOCUMENTS, CHARACTER_ARC_DIALOGUES, ENDING_DIALOGUES, NPC_CHAPTER_DIALOGUES } from './act2Story';
 import { GAME_MAPS } from './maps';
 import type {
   DialogueSequence,
@@ -324,7 +325,7 @@ export function createInitialInventory(): InventoryItem[] {
   ];
 }
 
-export const LORE_DOCUMENTS: Record<string, LoreDocument> = {
+const BASE_LORE_DOCUMENTS: Record<string, LoreDocument> = {
   doc_hawkins_post: {
     id: 'doc_hawkins_post',
     title: 'Hawkins Post — Apagões Misteriosos',
@@ -510,7 +511,9 @@ export const LORE_DOCUMENTS: Record<string, LoreDocument> = {
   },
 };
 
-export const DIALOGUES: Record<string, DialogueSequence> = {
+export const LORE_DOCUMENTS: Record<string, LoreDocument> = { ...BASE_LORE_DOCUMENTS, ...ACT2_DOCUMENTS };
+
+const BASE_DIALOGUES: Record<string, DialogueSequence> = {
   intro_robin: {
     id: 'intro_robin',
     title: 'Sinais em Hawkins',
@@ -864,6 +867,8 @@ export const DIALOGUES: Record<string, DialogueSequence> = {
   },
 };
 
+export const DIALOGUES: Record<string, DialogueSequence> = { ...BASE_DIALOGUES, ...ACT2_DIALOGUES, ...CHARACTER_ARC_DIALOGUES, ...NPC_CHAPTER_DIALOGUES, ...ENDING_DIALOGUES };
+
 export function buildQuests(
   flags: Record<string, boolean>,
   solvedPuzzles: string[],
@@ -962,6 +967,70 @@ export function buildQuests(
       ],
     },
     {
+      id: 'q_ch8', chapter: 8, title: 'Cap. 8 — O Hospital que Respira', type: 'main',
+      summary: 'Vecna caiu, mas a fenda não fechou. Investigue o Hospital de Hawkins em quarentena.',
+      rewardXp: 900, targetMap: 'hawkins_hospital',
+      objectives: [
+        { id: 'o8a', text: 'Derrotar Vecna e abrir o Ato II', completed: defeatedBosses.includes('vecna') || !!flags.vecna_defeated },
+        { id: 'o8b', text: 'Investigar o Hospital de Hawkins', completed: !!flags.act2_hospital_done },
+      ],
+    },
+    {
+      id: 'q_ch9', chapter: 9, title: 'Cap. 9 — As Famílias de Hawkins', type: 'main',
+      summary: 'Visite as casas Wheeler, Sinclair e Harrington e proteja quem ficou para trás.',
+      rewardXp: 1000, targetMap: 'wheeler_house',
+      objectives: [
+        { id: 'o9a', text: 'Reunir as famílias e ouvir os sinais', completed: !!flags.act2_families_done },
+        { id: 'o9b', text: 'Completar 3 arcos pessoais dos heróis', completed: ['arc_eleven_done','arc_steve_done','arc_max_done','arc_dustin_done','arc_lucas_done','arc_nancy_done'].filter((f) => flags[f]).length >= 3 },
+      ],
+    },
+    {
+      id: 'q_ch10', chapter: 10, title: 'Cap. 10 — A Pedreira Profunda', type: 'main',
+      summary: 'Desça à pedreira e às suas profundezas, onde a colmeia escava por baixo de Hawkins.',
+      rewardXp: 1200, targetMap: 'quarry_depths',
+      objectives: [
+        { id: 'o10a', text: 'Explorar a Pedreira de Hawkins', completed: !!flags.act2_quarry_done },
+        { id: 'o10b', text: 'Derrotar o Guardião da Pedreira', completed: !!flags.boss_quarry_warden_defeated },
+      ],
+    },
+    {
+      id: 'q_ch11', chapter: 11, title: 'Cap. 11 — A Forja da Colmeia', type: 'main',
+      summary: 'Atravesse a siderúrgica tomada e apague a forja que alimenta o Abismo.',
+      rewardXp: 1400, targetMap: 'steelworks',
+      objectives: [
+        { id: 'o11a', text: 'Investigar a Siderúrgica', completed: !!flags.act2_steelworks_done },
+        { id: 'o11b', text: 'Derrotar o Demogorgon da Forja', completed: !!flags.boss_steelworks_forge_defeated },
+      ],
+    },
+    {
+      id: 'q_ch12', chapter: 12, title: 'Cap. 12 — As Águas da Represa', type: 'main',
+      summary: 'Abra as comportas da represa e suba à torre d\'água para mapear o coração do Abismo.',
+      rewardXp: 1600, targetMap: 'hawkins_dam',
+      objectives: [
+        { id: 'o12a', text: 'Estabilizar a Represa de Hawkins', completed: !!flags.act2_dam_done },
+        { id: 'o12b', text: 'Derrotar o Alfa da Represa', completed: !!flags.boss_dam_alpha_defeated },
+      ],
+    },
+    {
+      id: 'q_ch13', chapter: 13, title: 'Cap. 13 — A Escola e o Laboratório Espelhados', type: 'main',
+      summary: 'Atravesse a escola e o laboratório do Mundo Invertido, onde o Abismo guarda suas memórias.',
+      rewardXp: 1900, targetMap: 'upside_down_lab',
+      objectives: [
+        { id: 'o13a', text: 'Atravessar a Escola Invertida', completed: !!flags.act2_mirror_done },
+        { id: 'o13b', text: 'Derrotar o Eco do Laboratório', completed: !!flags.boss_lab_echo_defeated },
+      ],
+    },
+    {
+      id: 'q_ch14', chapter: 14, title: 'Cap. 14 — O Coração da Colmeia', type: 'main',
+      summary: 'Cruze o Portão do Abismo, escolha o destino de Hawkins nas três âncoras e enfrente o coração.',
+      rewardXp: 3000, targetMap: 'heart_of_hive',
+      objectives: [
+        { id: 'o14a', text: 'Cruzar o Portão do Abismo', completed: !!flags.act2_abyss_seen },
+        { id: 'o14b', text: 'Escolher um final nas âncoras do Coração', completed: !!(flags.ending_seal_seen || flags.ending_sacrifice_seen || flags.ending_guardian_seen) },
+        { id: 'o14c', text: 'Derrotar o Coração da Colmeia', completed: !!flags.boss_heart_vecna_defeated },
+      ],
+    },
+    {
       id: 'q_side_eddie',
       chapter: 1,
       title: 'Secundária — Refúgio do Hellfire',
@@ -995,11 +1064,12 @@ export function getActiveObjectiveText(
   defeatedBosses: string[],
   collectedDocs: string[]
 ): { chapter: number; text: string } {
-  if (defeatedBosses.includes('vecna') || flags.vecna_defeated) {
-    return { chapter: 7, text: 'Fenda selada — Hawkins está salva!' };
+  if (flags.boss_heart_vecna_defeated) {
+    return { chapter: 14, text: 'O Coração parou — Hawkins está salva!' };
   }
+  const act2Open = defeatedBosses.includes('vecna') || !!flags.vecna_defeated;
   const quests = buildQuests(flags, solvedPuzzles, defeatedBosses, collectedDocs).filter(
-    (q) => q.type === 'main'
+    (q) => q.type === 'main' && (!act2Open || q.chapter >= 8)
   );
   for (const q of quests) {
     const nextObj = q.objectives.find((o) => !o.completed);
@@ -1007,7 +1077,7 @@ export function getActiveObjectiveText(
       return { chapter: q.chapter, text: nextObj.text };
     }
   }
-  return { chapter: 7, text: 'Fenda selada — Hawkins está salva!' };
+  return { chapter: 14, text: 'O Coração parou — Hawkins está salva!' };
 }
 
 /**
@@ -1025,7 +1095,21 @@ export function computeCampaignChapter(
     (flags.anchor_1 ? 1 : 0) + (flags.anchor_2 ? 1 : 0) + (flags.anchor_3 ? 1 : 0);
 
   let milestoneChapter = 1;
-  if (defeatedBosses.includes('vecna') || flags.vecna_defeated || anchorsCount >= 3 || flags.vecna_intro_seen) {
+  if (flags.boss_heart_vecna_defeated || flags.act2_abyss_seen || flags.boss_lab_echo_defeated) {
+    milestoneChapter = 14;
+  } else if (flags.act2_mirror_done || flags.act2_dam_done) {
+    milestoneChapter = 13;
+  } else if (flags.boss_dam_alpha_defeated || flags.act2_steelworks_done) {
+    milestoneChapter = 12;
+  } else if (flags.boss_steelworks_forge_defeated || flags.act2_quarry_done) {
+    milestoneChapter = 11;
+  } else if (flags.boss_quarry_warden_defeated || flags.act2_families_done) {
+    milestoneChapter = 10;
+  } else if (flags.act2_hospital_done) {
+    milestoneChapter = 9;
+  } else if (defeatedBosses.includes('vecna') || flags.vecna_defeated) {
+    milestoneChapter = 8;
+  } else if (anchorsCount >= 3 || flags.vecna_intro_seen) {
     milestoneChapter = 7;
   } else if (defeatedBosses.includes('alpha_demogorgon') || flags.alpha_demogorgon_defeated) {
     milestoneChapter = 6;
@@ -1055,7 +1139,7 @@ export function computeCampaignChapter(
   ).chapter;
 
   const clampedCurrent = Number.isFinite(currentChapter)
-    ? Math.max(1, Math.min(7, Math.round(currentChapter)))
+    ? Math.max(1, Math.min(14, Math.round(currentChapter)))
     : 1;
 
   return Math.max(clampedCurrent, milestoneChapter, objectiveChapter);
@@ -1136,9 +1220,9 @@ export function computeObjectiveGuidance(
     defeatedBosses.includes('alpha_demogorgon') || !!flags.alpha_demogorgon_defeated;
   const vecnaDefeated = defeatedBosses.includes('vecna') || !!flags.vecna_defeated;
 
-  if (vecnaDefeated) {
+  if (flags.boss_heart_vecna_defeated) {
     return {
-      chapter: 7,
+      chapter: 14,
       text: active.text,
       targetMap: currentMap,
       routeHint: null,
@@ -1147,7 +1231,32 @@ export function computeObjectiveGuidance(
     };
   }
 
-  if (!flags.met_robin) {
+  if (vecnaDefeated && !flags.act2_hospital_done) {
+    targetMap = 'hawkins_hospital';
+    targetInteractableId = null;
+  } else if (vecnaDefeated && !flags.act2_families_done) {
+    targetMap = 'wheeler_house';
+  } else if (vecnaDefeated && !flags.act2_quarry_done) {
+    targetMap = 'quarry';
+  } else if (vecnaDefeated && !flags.boss_quarry_warden_defeated) {
+    targetMap = 'quarry_depths';
+  } else if (vecnaDefeated && !flags.act2_steelworks_done) {
+    targetMap = 'steelworks';
+  } else if (vecnaDefeated && !flags.boss_steelworks_forge_defeated) {
+    targetMap = 'steelworks';
+  } else if (vecnaDefeated && !flags.act2_dam_done) {
+    targetMap = 'hawkins_dam';
+  } else if (vecnaDefeated && !flags.boss_dam_alpha_defeated) {
+    targetMap = 'hawkins_dam';
+  } else if (vecnaDefeated && !flags.act2_mirror_done) {
+    targetMap = 'upside_down_school';
+  } else if (vecnaDefeated && !flags.boss_lab_echo_defeated) {
+    targetMap = 'upside_down_lab';
+  } else if (vecnaDefeated && !flags.act2_abyss_seen) {
+    targetMap = 'abyss_gate';
+  } else if (vecnaDefeated) {
+    targetMap = 'heart_of_hive';
+  } else if (!flags.met_robin) {
     targetMap = 'hawkins';
     targetInteractableId = 'npc_robin';
   } else if (!collectedDocuments.includes('doc_counselor_notes')) {

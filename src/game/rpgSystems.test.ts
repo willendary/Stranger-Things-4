@@ -199,7 +199,7 @@ test('investigation clue board unlocks permanent party bonuses and prevents doub
 
 test('side quests track live progress, grant rewards once, and report HUD badges accurately', () => {
   let save = createNewSaveData('lucas');
-  assert.equal(SIDE_QUESTS.length, 30);
+  assert.equal(SIDE_QUESTS.length, 43);
   assert.equal(countReadyRpgNotifications(save).readySideQuests, 0);
 
   // Complete workshop intro via upgrading weapon
@@ -334,9 +334,9 @@ test('v1.0.0 legacy saves load cleanly and v2 RPG fields round-trip safely throu
   assert.equal(getInventoryItemQty(parsedV2.inventory, 'rift_crystal'), 2);
 });
 
-test('Etapa 3-5 Clue Board deductions (10 total) apply permanent party bonuses', () => {
+test('Etapa 3-5 Clue Board deductions (22 total) apply permanent party bonuses', () => {
   let save = createNewSaveData('max');
-  assert.equal(INVESTIGATIONS.length, 10);
+  assert.equal(INVESTIGATIONS.length, 22);
   const before = computeCharacterStats('max', save.characterProgress.max, save.inventory, save.solvedInvestigations);
 
   save.collectedDocuments = [

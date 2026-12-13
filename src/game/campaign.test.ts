@@ -59,7 +59,7 @@ function computeReachableTiles(map: GameMapDefinition, startTx: number, startTy:
   return visited;
 }
 
-test('all 20 maps have reachable checkpoints, interactables, portals, and enemy spawns via BFS', () => {
+test('all 34 maps have reachable checkpoints, interactables, portals, and enemy spawns via BFS', () => {
   for (const map of Object.values(GAME_MAPS)) {
     const ts = map.tileSize;
     const spawnTx = Math.floor(map.defaultSpawn.x / ts);
@@ -126,9 +126,9 @@ test('all 20 maps have reachable checkpoints, interactables, portals, and enemy 
   }
 });
 
-test('portal transitions land safely outside return triggers and all 20 maps form a strongly connected graph', () => {
+test('portal transitions land safely outside return triggers and all 34 maps form a strongly connected graph', () => {
   const allMapIds = Object.keys(GAME_MAPS) as MapId[];
-  assert.equal(allMapIds.length, 20);
+  assert.equal(allMapIds.length, 34);
 
   // Verify landing coordinates are walkable and do not immediately re-trigger destination portals
   for (const map of Object.values(GAME_MAPS)) {
@@ -186,8 +186,8 @@ test('portal transitions land safely outside return triggers and all 20 maps for
     assert.ok(seen.has('hawkins'), `Player must be able to return to hawkins from ${startId}`);
   }
 
-  // World map graph matches all 20 maps
-  assert.equal(WORLD_MAP_NODES.length, 20);
+  // World map graph matches all 34 maps
+  assert.equal(WORLD_MAP_NODES.length, 34);
   for (const node of WORLD_MAP_NODES) {
     assert.ok(GAME_MAPS[node.id], `World map node ${node.id} must exist in GAME_MAPS`);
     for (const conn of node.connections) {
@@ -209,6 +209,11 @@ test('all story references (dialogues, lore documents, items, puzzles, portal fl
     'crimson_demogorgon_defeated',
     'henry_echo_defeated',
     'vecna_defeated',
+    'boss_quarry_warden_defeated',
+    'boss_steelworks_forge_defeated',
+    'boss_dam_alpha_defeated',
+    'boss_lab_echo_defeated',
+    'boss_heart_vecna_defeated',
   ]);
   for (const dlg of Object.values(DIALOGUES)) {
     if (dlg.onCompleteFlag) obtainableFlags.add(dlg.onCompleteFlag);
@@ -336,7 +341,7 @@ test('full 7-chapter campaign progresses cleanly from intro to Vecna victory wit
     7
   );
 
-  // Vecna defeated -> Campaign complete
+  // Vecna defeated -> Act II opens (chapter 8, hospital)
   save.defeatedBosses.push('vecna');
   save.flags.vecna_defeated = true;
   const finalObj = getActiveObjectiveText(
@@ -345,8 +350,8 @@ test('full 7-chapter campaign progresses cleanly from intro to Vecna victory wit
     save.defeatedBosses,
     save.collectedDocuments
   );
-  assert.equal(finalObj.chapter, 7);
-  assert.match(finalObj.text, /Hawkins está salva/i);
+  assert.equal(finalObj.chapter, 8);
+  assert.match(finalObj.text, /Hospital/i);
 
   const mainQuests = buildQuests(
     save.flags,
@@ -354,8 +359,8 @@ test('full 7-chapter campaign progresses cleanly from intro to Vecna victory wit
     save.defeatedBosses,
     save.collectedDocuments
   ).filter((q) => q.type === 'main');
-  assert.equal(mainQuests.length, 7);
-  for (const q of mainQuests) {
+  assert.equal(mainQuests.length, 14);
+  for (const q of mainQuests.filter((q) => q.chapter <= 7)) {
     assert.ok(
       q.objectives.every((o) => o.completed),
       `Main quest ${q.id} should be complete at end of campaign`
@@ -538,7 +543,7 @@ test('Cemetery Upside Down rift is gated by alpha_demogorgon_defeated and enemie
   }
 });
 
-test('all 20 maps satisfy player/boss circle collision clearance and incoming portal BFS connectivity', () => {
+test('all 34 maps satisfy player/boss circle collision clearance and incoming portal BFS connectivity', () => {
   const enemyRadiusByKind: Record<string, number> = {
     demodog: 16,
     demobat: 15,
@@ -833,11 +838,11 @@ test('out-of-order objectives guide accurately and Vecna victory never regresses
     outOfOrder.defeatedBosses,
     outOfOrder.collectedDocuments
   );
-  assert.equal(objAfterWin.chapter, 7);
-  assert.match(objAfterWin.text, /Hawkins está salva/i);
+  assert.equal(objAfterWin.chapter, 8);
+  assert.match(objAfterWin.text, /Hospital/i);
   const gAfterWin = computeObjectiveGuidance(outOfOrder);
-  assert.equal(gAfterWin.chapter, 7);
-  assert.equal(gAfterWin.routeHint, null);
+  assert.equal(gAfterWin.chapter, 8);
+  assert.equal(gAfterWin.targetMap, 'hawkins_hospital');
 });
 
 test('canConsumeItemEffectively prevents wasting consumables at full HP and Energy', () => {

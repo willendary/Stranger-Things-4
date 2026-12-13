@@ -24,7 +24,21 @@ export type MapId =
   | 'lovers_lake_rift'
   | 'upside_down_town'
   | 'dimension_x'
-  | 'mind_lair';
+  | 'mind_lair'
+  | 'hawkins_hospital'
+  | 'wheeler_house'
+  | 'sinclair_house'
+  | 'harrington_house'
+  | 'trailer_park'
+  | 'quarry'
+  | 'steelworks'
+  | 'quarry_depths'
+  | 'hawkins_dam'
+  | 'water_tower'
+  | 'upside_down_school'
+  | 'upside_down_lab'
+  | 'abyss_gate'
+  | 'heart_of_hive';
 
 export type Direction = 'down' | 'up' | 'left' | 'right';
 

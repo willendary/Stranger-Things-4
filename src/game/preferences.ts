@@ -32,6 +32,8 @@ export interface UserPreferences {
   largeText: boolean;
   visualCues: boolean;
   dialogueSpeed: DialogueSpeed;
+  /** Accessibility: dampen lightning/hit flashes and ambient particle flashes. */
+  reduceFlashing: boolean;
 }
 
 export const PREFERENCES_STORAGE_KEY = 'stranger_things_upside_down_prefs_v1';
@@ -44,6 +46,7 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   largeText: false,
   visualCues: true,
   dialogueSpeed: 'normal',
+  reduceFlashing: false,
 };
 
 export function clampUnitVolume(value: unknown, fallback: number): number {
@@ -98,6 +101,10 @@ export function normalizeUserPreferences(raw: unknown): UserPreferences {
     visualCues:
       typeof obj.visualCues === 'boolean' ? obj.visualCues : DEFAULT_USER_PREFERENCES.visualCues,
     dialogueSpeed: normalizeDialogueSpeed(obj.dialogueSpeed),
+    reduceFlashing:
+      typeof obj.reduceFlashing === 'boolean'
+        ? obj.reduceFlashing
+        : DEFAULT_USER_PREFERENCES.reduceFlashing,
   };
 }
 

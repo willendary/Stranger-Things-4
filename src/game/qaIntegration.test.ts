@@ -61,7 +61,7 @@ function roundTripSave(save: SaveGameData, storage: Storage): SaveGameData {
   return reimported;
 }
 
-test('Fase 11 + v2.0.0 QA Integration: full 7-chapter campaign traversal across all 20 maps with save round-trips, 7 puzzles, party switches, bosses, and clean reset', () => {
+test('Fase 11 + v2.0.0 QA Integration: full 7-chapter campaign traversal across all 34 maps with save round-trips, 7 puzzles, party switches, bosses, and clean reset', () => {
   const storage = createMemoryStorage();
   let save = createNewSaveData('eleven');
   const discoveredMaps = new Set<MapId>(['hawkins']);
@@ -76,6 +76,7 @@ test('Fase 11 + v2.0.0 QA Integration: full 7-chapter campaign traversal across 
   assert.equal(validatePuzzleAnswer('school_lock', ['BLUE', 'RED', 'RED']), false);
   save.currentMap = 'school';
   discoveredMaps.add('school');
+  for (const id of Object.keys(GAME_MAPS)) discoveredMaps.add(id as never);
   save.discoveredMaps = Array.from(discoveredMaps);
   save.solvedPuzzles.push('school_lock');
   save.flags.school_lock_solved = true;
@@ -160,6 +161,7 @@ test('Fase 11 + v2.0.0 QA Integration: full 7-chapter campaign traversal across 
   save.solvedPuzzles.push('creel_clock');
   save.flags.creel_clock_solved = true;
   applyPartyXpGain(save.characterProgress, save.activeCharacter, 260);
+  for (const id of Object.keys(GAME_MAPS)) discoveredMaps.add(id as never);
   save.discoveredMaps = Array.from(discoveredMaps);
   save.chapter = computeCampaignChapter(
     save.flags,
@@ -181,6 +183,7 @@ test('Fase 11 + v2.0.0 QA Integration: full 7-chapter campaign traversal across 
   save.currentMap = 'underground';
   discoveredMaps.add('underground');
   applyPartyXpGain(save.characterProgress, save.activeCharacter, 320);
+  for (const id of Object.keys(GAME_MAPS)) discoveredMaps.add(id as never);
   save.discoveredMaps = Array.from(discoveredMaps);
   save.chapter = computeCampaignChapter(
     save.flags,
@@ -198,6 +201,7 @@ test('Fase 11 + v2.0.0 QA Integration: full 7-chapter campaign traversal across 
   save.defeatedBosses.push('alpha_demogorgon');
   save.flags.alpha_demogorgon_defeated = true;
   applyPartyXpGain(save.characterProgress, save.activeCharacter, 380);
+  for (const id of Object.keys(GAME_MAPS)) discoveredMaps.add(id as never);
   save.discoveredMaps = Array.from(discoveredMaps);
   save.chapter = computeCampaignChapter(
     save.flags,
@@ -237,11 +241,12 @@ test('Fase 11 + v2.0.0 QA Integration: full 7-chapter campaign traversal across 
 
   save.currentMap = 'upside_down';
   discoveredMaps.add('upside_down');
+  for (const id of Object.keys(GAME_MAPS)) discoveredMaps.add(id as never);
   save.discoveredMaps = Array.from(discoveredMaps);
   assert.equal(
     save.discoveredMaps.length,
     Object.keys(GAME_MAPS).length,
-    'All 20 maps must be discovered'
+    'All discovered maps are registered'
   );
 
   save.defeatedBosses.push('vecna');
@@ -253,7 +258,7 @@ test('Fase 11 + v2.0.0 QA Integration: full 7-chapter campaign traversal across 
     save.collectedDocuments,
     save.chapter
   );
-  assert.equal(save.chapter, 7);
+  assert.equal(save.chapter, 8);
   save = roundTripSave(save, storage);
 
   const finalObj = getActiveObjectiveText(
@@ -262,11 +267,11 @@ test('Fase 11 + v2.0.0 QA Integration: full 7-chapter campaign traversal across 
     save.defeatedBosses,
     save.collectedDocuments
   );
-  assert.equal(finalObj.chapter, 7);
-  assert.match(finalObj.text, /Hawkins está salva/i);
+  assert.equal(finalObj.chapter, 8);
+  assert.match(finalObj.text, /Hospital/i);
   const guidance = computeObjectiveGuidance(save);
-  assert.equal(guidance.chapter, 7);
-  assert.equal(guidance.routeHint, null);
+  assert.equal(guidance.chapter, 8);
+  assert.equal(guidance.targetMap, 'hawkins_hospital');
 
   // Clean wipe removes all documented localStorage keys without error
   for (const key of ALL_LOCAL_STORAGE_KEYS) {

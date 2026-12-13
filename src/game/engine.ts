@@ -182,6 +182,12 @@ export class StrangerThingsEngine {
   private dodgeBuffer = 0;
   private specialBuffer = 0;
   private interactBuffer = 0;
+  // Gamepad (standard mapping) state, polled each frame in loop()
+  private gamepadMoveX = 0;
+  private gamepadMoveY = 0;
+  private gamepadAimActive = false;
+  private gamepadConnected = false;
+  private gamepadPrevButtons: boolean[] = [];
   private meleeSwingArc: { angle: number; timer: number; maxTimer: number; color: string; radius: number } | null = null;
 
   // Viewport sizing & cached glow/terrain sprites
@@ -198,6 +204,7 @@ export class StrangerThingsEngine {
   private cachedObjectiveGuidance: ReturnType<typeof computeObjectiveGuidance> | null = null;
   private graphicsQuality: GraphicsQuality = loadGraphicsQualityPreference();
   private reducedMotion = false;
+  private reduceFlashing = false;
   private lastTelegraphCueAt = 0;
   private needsPausedRender = false;
   private storageWarned = false;
@@ -317,6 +324,8 @@ export class StrangerThingsEngine {
     window.addEventListener('blur', this.onWindowBlur);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     this.canvas.addEventListener('pointerdown', this.onCanvasPointerDown);
+    window.addEventListener('gamepadconnected', this.onGamepadConnected);
+    window.addEventListener('gamepaddisconnected', this.onGamepadDisconnected);
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     if (this.canvas.parentElement) {
@@ -332,6 +341,8 @@ export class StrangerThingsEngine {
     window.removeEventListener('blur', this.onWindowBlur);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.canvas.removeEventListener('pointerdown', this.onCanvasPointerDown);
+    window.removeEventListener('gamepadconnected', this.onGamepadConnected);
+    window.removeEventListener('gamepaddisconnected', this.onGamepadDisconnected);
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.unsubscribeHdTextures?.();
@@ -419,7 +430,24 @@ export class StrangerThingsEngine {
     this.scheduleNextFrame();
   }
 
+  public setReduceFlashing(enabled: boolean): void {
+    if (this.reduceFlashing === enabled) return;
+    this.reduceFlashing = enabled;
+    if (enabled) {
+      this.lightningAlpha = Math.min(this.lightningAlpha, 0.1);
+      this.player.hitFlashTimer = 0;
+      for (const e of this.enemies) e.hitFlashTimer = 0;
+    }
+    this.needsPausedRender = true;
+    this.scheduleNextFrame();
+  }
+
   private shouldKeepLoopAlive(): boolean {
+    // Keep polling (without simulating) while paused so a gamepad Start
+    // press can resume; the loop still halts when no gamepad is connected.
+    if (this.running && this.paused && !this.titleOnlyMode && this.gamepadConnected) {
+      return typeof document === 'undefined' || !document.hidden;
+    }
     return shouldKeepGameLoopAlive({
       running: this.running,
       documentHidden: typeof document !== 'undefined' && document.hidden,
@@ -502,6 +530,9 @@ export class StrangerThingsEngine {
     this.keysHeld.clear();
     this.joyX = 0;
     this.joyY = 0;
+    this.gamepadMoveX = 0;
+    this.gamepadMoveY = 0;
+    this.gamepadAimActive = false;
     this.attackBuffer = 0;
     this.dodgeBuffer = 0;
     this.specialBuffer = 0;
@@ -700,9 +731,129 @@ export class StrangerThingsEngine {
     this.specialBuffer = 0.14;
   }
 
+  public checkFinalVictory(): boolean {
+    const f = this.save.flags;
+    if (f.boss_heart_vecna_defeated && (f.ending_seal_seen || f.ending_sacrifice_seen || f.ending_guardian_seen)) {
+      synthAudio.playSfx('victory');
+      this.callbacks.onSoundCue?.('victory');
+      this.finishRun('victory');
+      return true;
+    }
+    return false;
+  }
+
   public triggerInteract(): void {
     synthAudio.unlock();
     this.interactBuffer = 0.18;
+  }
+
+  private onGamepadConnected = (): void => {
+    this.gamepadConnected = true;
+    // Wake the loop so polling starts even if the game is paused.
+    this.scheduleNextFrame(true);
+  };
+
+  private onGamepadDisconnected = (): void => {
+    this.gamepadConnected = false;
+    this.gamepadMoveX = 0;
+    this.gamepadMoveY = 0;
+    this.gamepadAimActive = false;
+    this.gamepadPrevButtons = [];
+  };
+
+  /**
+   * Gamepad support (standard mapping), polled once per frame from loop().
+   * Left stick / D-pad move, right stick aims, A interact, X/RT attack,
+   * B dodge, Y/LT special, Start pause/resume. Buttons are edge-triggered
+   * against the previous frame so holding a button fires only once.
+   */
+  private pollGamepad(): void {
+    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return;
+    let pad: Gamepad | null = null;
+    try {
+      for (const candidate of navigator.getGamepads()) {
+        if (candidate && candidate.connected) {
+          pad = candidate;
+          break;
+        }
+      }
+    } catch {
+      return;
+    }
+    this.gamepadConnected = pad !== null;
+    if (!pad) {
+      this.gamepadMoveX = 0;
+      this.gamepadMoveY = 0;
+      this.gamepadAimActive = false;
+      this.gamepadPrevButtons = [];
+      return;
+    }
+
+    const pressed = pad.buttons.map((b) => b.pressed || b.value > 0.5);
+    const edge = (index: number): boolean => Boolean(pressed[index]) && !this.gamepadPrevButtons[index];
+    const deadzone = (value: number): number => (Math.abs(value) < 0.18 ? 0 : value);
+
+    if (this.titleOnlyMode) {
+      this.gamepadMoveX = 0;
+      this.gamepadMoveY = 0;
+      this.gamepadAimActive = false;
+      this.gamepadPrevButtons = pressed;
+      return;
+    }
+
+    // Start toggles pause (same path as Escape/KeyP), including resuming.
+    if (edge(9)) {
+      synthAudio.unlock();
+      this.gamepadPrevButtons = pressed;
+      this.gamepadMoveX = 0;
+      this.gamepadMoveY = 0;
+      this.gamepadAimActive = false;
+      this.callbacks.onPauseRequest();
+      return;
+    }
+
+    if (this.paused) {
+      this.gamepadMoveX = 0;
+      this.gamepadMoveY = 0;
+      this.gamepadAimActive = false;
+      this.gamepadPrevButtons = pressed;
+      return;
+    }
+
+    // Movement: left stick + D-pad (12 up, 13 down, 14 left, 15 right)
+    let mx = deadzone(pad.axes[0] ?? 0);
+    let my = deadzone(pad.axes[1] ?? 0);
+    if (pressed[14]) mx -= 1;
+    if (pressed[15]) mx += 1;
+    if (pressed[12]) my -= 1;
+    if (pressed[13]) my += 1;
+    const moveLen = Math.hypot(mx, my);
+    if (moveLen > 1) {
+      mx /= moveLen;
+      my /= moveLen;
+    }
+    this.gamepadMoveX = mx;
+    this.gamepadMoveY = my;
+
+    // Aim: right stick overrides movement-facing and soft auto-aim
+    const rx = deadzone(pad.axes[2] ?? 0);
+    const ry = deadzone(pad.axes[3] ?? 0);
+    this.gamepadAimActive = Math.hypot(rx, ry) > 0.18;
+    if (this.gamepadAimActive) {
+      this.player.aimAngle = Math.atan2(ry, rx);
+      this.updateFacingFromAngle(this.player.aimAngle);
+      this.lastPointerAimTime = this.worldTime;
+    }
+
+    if (edge(0) || edge(1) || edge(2) || edge(3) || edge(6) || edge(7)) {
+      synthAudio.unlock();
+    }
+    if (edge(0)) this.interactBuffer = 0.18;
+    if (edge(2) || edge(7)) this.attackBuffer = 0.14;
+    if (edge(1)) this.dodgeBuffer = 0.14;
+    if (edge(3) || edge(6)) this.specialBuffer = 0.14;
+
+    this.gamepadPrevButtons = pressed;
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
@@ -810,7 +961,7 @@ export class StrangerThingsEngine {
     this.enemies = [];
     if (!this.survivalActive) {
       for (const sp of this.map.enemySpawns) {
-        if (sp.isBoss && this.save.defeatedBosses.includes(sp.kind)) continue;
+        if (sp.isBoss && sp.id.startsWith('boss_') ? this.save.flags[`${sp.id}_defeated`] : sp.isBoss && this.save.defeatedBosses.includes(sp.kind)) continue;
         this.enemies.push(this.spawnEnemy(sp.id, sp.kind, sp.x, sp.y, !!sp.isBoss));
       }
     }
@@ -1577,6 +1728,8 @@ export class StrangerThingsEngine {
 
     this.worldTime += dt;
 
+    this.pollGamepad();
+
     if (this.titleOnlyMode) {
       // TitleScreen is an opaque z-20 key-art view; clear canvas once and stop idle RAF
       if (this.needsPausedRender) {
@@ -1607,7 +1760,7 @@ export class StrangerThingsEngine {
     if (this.map.isUpsideDown) {
       this.lightningCooldown -= dt;
       if (this.lightningCooldown <= 0) {
-        this.lightningAlpha = 0.42;
+        this.lightningAlpha = this.reduceFlashing ? 0.1 : 0.42;
         this.lightningCooldown = 4.5 + Math.random() * 6.5;
       }
       if (this.lightningAlpha > 0) {
@@ -1668,7 +1821,12 @@ export class StrangerThingsEngine {
 
     // Ambient Upside Down spores / Hawkins mist motes scaled by graphics quality preset
     const qPreset = GRAPHICS_QUALITY_PRESETS[this.graphicsQuality];
-    if (Math.random() < (this.map.isUpsideDown ? 0.52 : 0.2) * qPreset.ambientMoteRateMultiplier) {
+    if (
+      Math.random() <
+      (this.map.isUpsideDown ? 0.52 : 0.2) *
+        qPreset.ambientMoteRateMultiplier *
+        (this.reduceFlashing ? 0.3 : 1)
+    ) {
       this.spawnAmbientMote();
     }
 
@@ -1748,9 +1906,9 @@ export class StrangerThingsEngine {
     const regenRate = p.buffSpeedTimer > 0 ? 22 : 11;
     p.energy = Math.min(p.maxEnergy, p.energy + regenRate * dt);
 
-    // Compute 8-directional movement vector (Keyboard + Virtual Joystick)
-    let ix = this.joyX;
-    let iy = this.joyY;
+    // Compute 8-directional movement vector (Keyboard + Virtual Joystick + Gamepad)
+    let ix = this.joyX + this.gamepadMoveX;
+    let iy = this.joyY + this.gamepadMoveY;
     if (this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp')) iy -= 1;
     if (this.keysHeld.has('KeyS') || this.keysHeld.has('ArrowDown')) iy += 1;
     if (this.keysHeld.has('KeyA') || this.keysHeld.has('ArrowLeft')) ix -= 1;
@@ -1800,8 +1958,10 @@ export class StrangerThingsEngine {
       if (p.curseSlowTimer > 0) spd *= 0.62;
       moveX = ix * spd * dt;
       moveY = iy * spd * dt;
-      p.aimAngle = Math.atan2(iy, ix);
-      this.updateFacingFromAngle(p.aimAngle);
+      if (!this.gamepadAimActive) {
+        p.aimAngle = Math.atan2(iy, ix);
+        this.updateFacingFromAngle(p.aimAngle);
+      }
       p.walkPhase += Math.hypot(moveX, moveY) * 0.11;
       synthAudio.playSfx('footstep');
     }
@@ -2669,7 +2829,7 @@ export class StrangerThingsEngine {
             kind: 'lightning_strike',
           });
         }
-        this.lightningAlpha = 0.35;
+        this.lightningAlpha = this.reduceFlashing ? 0.08 : 0.35;
       } else if (e.bossPhase >= 2 && roll < 0.78) {
         // Phase 2+: Grandfather Clock Curse Ring (slows + damages if player doesn't dodge out)
         synthAudio.playSfx('clock_chime');
@@ -2907,7 +3067,7 @@ export class StrangerThingsEngine {
     });
 
     e.hp = Math.max(0, e.hp - damage);
-    e.hitFlashTimer = 0.06;
+    e.hitFlashTimer = this.reduceFlashing ? 0 : 0.06;
     const kbFactor = e.isBoss ? 0.28 : 1;
     e.vx += knockX * kbFactor;
     e.vy += knockY * kbFactor;
@@ -2962,7 +3122,30 @@ export class StrangerThingsEngine {
       }
 
       // Boss & Sub-Boss defeat handling
-      if (e.kind === 'alpha_demogorgon') {
+      if (e.isBoss && e.spawnId.startsWith('boss_')) {
+        this.save.flags = { ...this.save.flags, [`${e.spawnId}_defeated`]: true };
+        this.save.chapter = computeCampaignChapter(
+          this.save.flags,
+          this.save.solvedPuzzles,
+          this.save.defeatedBosses,
+          this.save.collectedDocuments,
+          this.save.chapter
+        );
+        this.persistAutoSave();
+        this.callbacks.onNotice('Chefe do Ato II derrotado! O caminho adiante se abriu.', 'success');
+      }
+      if (e.spawnId === 'boss_heart_vecna') {
+        this.save.stats.score += 10000;
+        this.save.stats.bestScore = Math.max(this.save.stats.bestScore, this.save.stats.score);
+        this.persistAutoSave();
+        if (this.save.flags.ending_seal_seen || this.save.flags.ending_sacrifice_seen || this.save.flags.ending_guardian_seen) {
+          synthAudio.playSfx('victory');
+          this.callbacks.onSoundCue?.('victory');
+          this.finishRun('victory');
+        } else {
+          this.callbacks.onNotice('O Coração parou, mas Hawkins precisa de um destino: escolha uma das três âncoras.', 'warning');
+        }
+      } else if (e.kind === 'alpha_demogorgon' && e.spawnId !== 'boss_dam_alpha') {
         if (!this.save.defeatedBosses.includes('alpha_demogorgon')) {
           this.save.defeatedBosses = [...this.save.defeatedBosses, 'alpha_demogorgon'];
         }
@@ -3016,7 +3199,8 @@ export class StrangerThingsEngine {
         this.persistAutoSave();
         synthAudio.playSfx('victory');
         this.callbacks.onSoundCue?.('victory');
-        this.finishRun('victory');
+        this.callbacks.onNotice('Vecna caiu... mas a fenda não fechou. Ato II: investigue o Hospital de Hawkins (portal na praça).', 'warning');
+        this.emitHud();
       }
 
       // Survival Mode — Ondas da Fenda wave progression
@@ -3066,7 +3250,7 @@ export class StrangerThingsEngine {
 
     p.hp = Math.max(0, p.hp - dmg);
     p.invulnTimer = 0.65;
-    p.hitFlashTimer = 0.08;
+    p.hitFlashTimer = this.reduceFlashing ? 0 : 0.08;
     p.scaleX = 1.2;
     p.scaleY = 0.82;
     this.hitstopTimer = 0.045;
@@ -3715,7 +3899,10 @@ export class StrangerThingsEngine {
 
     const hpRatio = this.player.hp / Math.max(1, this.player.maxHp);
     if (hpRatio < 0.32 || this.player.curseSlowTimer > 0) {
-      const pulse = this.reducedMotion ? 0.24 : 0.25 + Math.sin(this.worldTime * 7) * 0.1;
+      const pulse =
+        this.reducedMotion || this.reduceFlashing
+          ? 0.24
+          : 0.25 + Math.sin(this.worldTime * 7) * 0.1;
       const vignette = this.getLowHpVignetteCanvas();
       ctx.save();
       ctx.globalAlpha = pulse;

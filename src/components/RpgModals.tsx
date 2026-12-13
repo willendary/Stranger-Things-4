@@ -973,6 +973,20 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   upside_down_town: 'Espelho',
                   dimension_x: 'Dim. X',
                   mind_lair: 'Santuário',
+                  hawkins_hospital: 'Hospital',
+                  wheeler_house: 'Wheeler',
+                  sinclair_house: 'Sinclair',
+                  harrington_house: 'Harrington',
+                  trailer_park: 'Trailers',
+                  quarry: 'Pedreira',
+                  steelworks: 'Siderúrgica',
+                  quarry_depths: 'Profundezas',
+                  hawkins_dam: 'Represa',
+                  water_tower: 'Torre',
+                  upside_down_school: 'Escola Inv.',
+                  upside_down_lab: 'Lab Inv.',
+                  abyss_gate: 'Abismo',
+                  heart_of_hive: 'Coração',
                 };
                 const visibleLabel = discovered || isObjective ? pinLabels[node.id] : '???';
                 return (
@@ -1529,6 +1543,22 @@ const AudioAccessibilitySection: React.FC<AudioAccessibilitySectionProps> = ({
             <div className="text-[10px] text-[#a798a3] leading-tight">Tamanho do Texto</div>
             <div className="text-[11px] font-semibold leading-tight mt-0.5">
               {preferences.largeText ? 'Maior' : 'Padrão'}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={preferences.reduceFlashing}
+            onClick={() => onUpdatePreferences({ reduceFlashing: !preferences.reduceFlashing })}
+            className={`min-h-[44px] rounded border px-2.5 py-1.5 text-left transition-colors ${
+              preferences.reduceFlashing
+                ? 'border-[#e11d48] bg-[#2a0c16] text-[#ffe4e6]'
+                : 'border-[#2f2538] bg-[#191423] text-[#d5c8d1] hover:border-[#553e5c]'
+            }`}
+          >
+            <div className="text-[10px] text-[#a798a3] leading-tight">Reduzir Flashes</div>
+            <div className="text-[11px] font-semibold leading-tight mt-0.5">
+              {preferences.reduceFlashing ? 'Ativo' : 'Desligado'}
             </div>
           </button>
 

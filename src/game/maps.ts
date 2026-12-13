@@ -1,3 +1,4 @@
+import { EXPANSION_MAPS } from './expansionMaps';
 import type { GameMapDefinition, MapId, TileType } from './types';
 
 const TILE_SIZE = 48;
@@ -2574,7 +2575,7 @@ function createMindLairMap(): GameMapDefinition {
   };
 }
 
-export const GAME_MAPS: Record<MapId, GameMapDefinition> = {
+const BASE_MAPS: Record<string, GameMapDefinition> = {
   hawkins: createHawkinsMap(),
   school: createSchoolMap(),
   forest: createForestMap(),
@@ -2596,6 +2597,27 @@ export const GAME_MAPS: Record<MapId, GameMapDefinition> = {
   dimension_x: createDimensionXMap(),
   mind_lair: createMindLairMap(),
 };
+
+// Act II entry portals from existing maps (gated by story progress).
+BASE_MAPS.hawkins.portals.push(
+  { id: 'p_hawkins_hospital', x: 17 * TILE_SIZE, y: 8.2 * TILE_SIZE, width: TILE_SIZE * 2.2, height: TILE_SIZE, targetMap: 'hawkins_hospital', targetX: EXPANSION_MAPS.hawkins_hospital.defaultSpawn.x, targetY: EXPANSION_MAPS.hawkins_hospital.defaultSpawn.y, label: 'Hospital de Hawkins', requiredFlag: 'vecna_defeated', lockedMessage: 'O hospital está em quarentena. Derrote Vecna primeiro.' },
+  { id: 'p_hawkins_wheeler', x: 11.5 * TILE_SIZE, y: 16.5 * TILE_SIZE, width: TILE_SIZE * 2.2, height: TILE_SIZE, targetMap: 'wheeler_house', targetX: EXPANSION_MAPS.wheeler_house.defaultSpawn.x, targetY: EXPANSION_MAPS.wheeler_house.defaultSpawn.y, label: 'Casa Wheeler', requiredFlag: 'act2_hospital_done', lockedMessage: 'A família Wheeler só abre a porta depois do hospital.' },
+  { id: 'p_hawkins_sinclair', x: 22.5 * TILE_SIZE, y: 16.5 * TILE_SIZE, width: TILE_SIZE * 2.2, height: TILE_SIZE, targetMap: 'sinclair_house', targetX: EXPANSION_MAPS.sinclair_house.defaultSpawn.x, targetY: EXPANSION_MAPS.sinclair_house.defaultSpawn.y, label: 'Casa Sinclair', requiredFlag: 'act2_hospital_done', lockedMessage: 'Os Sinclair estão trancados em casa por enquanto.' },
+  { id: 'p_hawkins_harrington', x: 17 * TILE_SIZE, y: 17.2 * TILE_SIZE, width: TILE_SIZE * 2.2, height: TILE_SIZE, targetMap: 'harrington_house', targetX: EXPANSION_MAPS.harrington_house.defaultSpawn.x, targetY: EXPANSION_MAPS.harrington_house.defaultSpawn.y, label: 'Casa Harrington', requiredFlag: 'act2_hospital_done', lockedMessage: 'Steve ainda não voltou para casa.' },
+);
+BASE_MAPS.forest.portals.push(
+  { id: 'p_forest_trailer', x: 3.5 * TILE_SIZE, y: 5.5 * TILE_SIZE, width: TILE_SIZE * 2.2, height: TILE_SIZE, targetMap: 'trailer_park', targetX: EXPANSION_MAPS.trailer_park.defaultSpawn.x, targetY: EXPANSION_MAPS.trailer_park.defaultSpawn.y, label: 'Parque de Trailers', requiredFlag: 'act2_families_done', lockedMessage: 'A trilha dos trailers está bloqueada pela quarentena.' },
+  { id: 'p_forest_quarry', x: 28.5 * TILE_SIZE, y: 8.5 * TILE_SIZE, width: TILE_SIZE * 2.2, height: TILE_SIZE, targetMap: 'quarry', targetX: EXPANSION_MAPS.quarry.defaultSpawn.x, targetY: EXPANSION_MAPS.quarry.defaultSpawn.y, label: 'Pedreira de Hawkins', requiredFlag: 'act2_families_done', lockedMessage: 'A pedreira está isolada até as famílias estarem seguras.' },
+);
+
+// Three ending anchors in the Heart of the Hive: the player's final choice.
+EXPANSION_MAPS.heart_of_hive.interactables.push(
+  { id: 'ending_anchor_seal', kind: 'anchor', x: 12 * TILE_SIZE, y: 8 * TILE_SIZE, label: 'Âncora do Selo — fechar o Abismo', spriteId: 'anchor', dialogueId: 'ending_seal', chapterMin: 14 },
+  { id: 'ending_anchor_sacrifice', kind: 'anchor', x: 20 * TILE_SIZE, y: 6 * TILE_SIZE, label: 'Âncora do Sacrifício — pagar o preço', spriteId: 'anchor', dialogueId: 'ending_sacrifice', chapterMin: 14 },
+  { id: 'ending_anchor_guardian', kind: 'anchor', x: 28 * TILE_SIZE, y: 8 * TILE_SIZE, label: 'Âncora do Guardião — vigiar a fenda', spriteId: 'anchor', dialogueId: 'ending_guardian', chapterMin: 14 },
+);
+
+export const GAME_MAPS = { ...BASE_MAPS, ...EXPANSION_MAPS } as Record<MapId, GameMapDefinition>;
 
 export const WORLD_MAP_NODES: Array<{
   id: MapId;
@@ -2646,4 +2668,18 @@ export const WORLD_MAP_NODES: Array<{
   { id: 'upside_down_town', xPct: 38, yPct: 88, connections: ['upside_down', 'lovers_lake_rift', 'dimension_x'] },
   { id: 'dimension_x', xPct: 63, yPct: 88, connections: ['upside_down_town', 'mind_lair'] },
   { id: 'mind_lair', xPct: 88, yPct: 88, connections: ['dimension_x', 'upside_down'] },
+  { id: 'hawkins_hospital', xPct: 25, yPct: 58, connections: ['hawkins', 'wheeler_house'] },
+  { id: 'wheeler_house', xPct: 30, yPct: 38, connections: ['hawkins', 'sinclair_house', 'harrington_house'] },
+  { id: 'sinclair_house', xPct: 45, yPct: 38, connections: ['hawkins', 'wheeler_house'] },
+  { id: 'harrington_house', xPct: 55, yPct: 58, connections: ['hawkins', 'trailer_park'] },
+  { id: 'trailer_park', xPct: 75, yPct: 58, connections: ['forest', 'quarry'] },
+  { id: 'quarry', xPct: 88, yPct: 38, connections: ['forest', 'quarry_depths'] },
+  { id: 'quarry_depths', xPct: 88, yPct: 78, connections: ['quarry', 'steelworks'] },
+  { id: 'steelworks', xPct: 75, yPct: 88, connections: ['quarry_depths', 'hawkins_dam'] },
+  { id: 'hawkins_dam', xPct: 55, yPct: 88, connections: ['steelworks', 'water_tower'] },
+  { id: 'water_tower', xPct: 45, yPct: 78, connections: ['hawkins_dam', 'upside_down_school'] },
+  { id: 'upside_down_school', xPct: 30, yPct: 78, connections: ['water_tower', 'upside_down_lab'] },
+  { id: 'upside_down_lab', xPct: 25, yPct: 88, connections: ['upside_down_school', 'abyss_gate'] },
+  { id: 'abyss_gate', xPct: 12, yPct: 68, connections: ['upside_down_lab', 'heart_of_hive'] },
+  { id: 'heart_of_hive', xPct: 12, yPct: 58, connections: ['abyss_gate'] },
 ];
